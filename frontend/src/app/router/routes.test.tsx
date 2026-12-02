@@ -32,8 +32,8 @@ describe('routes', () => {
     const router = createMemoryRouter(routes, { initialEntries: ['/reset-password'] })
     renderWithProviders(<RouterProvider router={router} />)
     expect(await screen.findByRole('heading', { name: 'Задайте новый пароль' })).toBeInTheDocument()
+    await waitFor(() => expect(window.location.hash).toBe(''))
     expect(request).not.toHaveBeenCalled()
-    expect(window.location.hash).toBe('')
     window.history.replaceState(null, '', '/')
   })
   it('opens the timeline preview without a backend connection', async () => {
