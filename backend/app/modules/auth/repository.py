@@ -5,13 +5,26 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.auth.models import AuthSession, EmailToken, EmailTokenPurpose, RefreshToken
+from app.modules.auth.models import (
+    AuthSession,
+    EmailToken,
+    EmailTokenPurpose,
+    ExternalIdentity,
+    RefreshToken,
+)
 from app.modules.users.models import User
 
 
 class AuthRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def external_identity_owner(self, provider: str, subject: str) -> UUID | None:
+        return await self.session.scalar(
+            select(ExternalIdentity.user_id).where(
+                ExternalIdentity.provider == provider, ExternalIdentity.subject == subject
+            )
+        )
 
     async def create_user(self, email: str, password_hash: str) -> User | None:
         statement = (

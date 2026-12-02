@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     password_reset_ttl_min: int = Field(default=60, gt=0)
     frontend_url: AnyHttpUrl = AnyHttpUrl("http://localhost:5173")
     refresh_cookie_secure: bool | None = None
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: SecretStr = SecretStr("")
+    google_oauth_redirect_uri: AnyHttpUrl | None = None
+    yandex_oauth_client_id: str = ""
+    yandex_oauth_client_secret: SecretStr = SecretStr("")
+    yandex_oauth_redirect_uri: AnyHttpUrl | None = None
     smtp_host: str = "localhost"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_from: EmailStr = "noreply@example.com"
@@ -45,6 +51,28 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     smtp_starttls: bool = False
     smtp_ssl_tls: bool = False
+
+    @field_validator("google_oauth_redirect_uri", "yandex_oauth_redirect_uri", mode="before")
+    @classmethod
+    def empty_oauth_uri(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def validate_oauth_clients(self) -> "Settings":
+        for provider in ("google", "yandex"):
+            client_id = getattr(self, f"{provider}_oauth_client_id")
+            secret = getattr(self, f"{provider}_oauth_client_secret").get_secret_value()
+            uri = getattr(self, f"{provider}_oauth_redirect_uri")
+            if any((client_id, secret, uri)) and not all((client_id, secret, uri)):
+                raise ValueError(f"Необходимо задать все OAuth-настройки {provider}")
+            if uri is not None:
+                if uri.username or uri.password or uri.query or uri.fragment:
+                    raise ValueError(
+                        "OAuth redirect URI не должен содержать credentials/query/fragment"
+                    )
+                if self.env in (Env.STAGING, Env.PRODUCTION) and uri.scheme != "https":
+                    raise ValueError("OAuth redirect URI требует HTTPS")
+        return self
 
     @field_validator("jwt_secret", mode="before")
     @classmethod

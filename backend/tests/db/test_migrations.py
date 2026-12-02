@@ -29,6 +29,7 @@ EXPECTED_TABLES = {
     "email_tokens",
     "onboarding_completions",
     "task_replan_receipts",
+    "external_identities",
 }
 
 
@@ -214,7 +215,8 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
         await asyncio.to_thread(command.upgrade, alembic_config, "head")
         async with engine.connect() as connection:
             assert (
-                await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0009"
+                await connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0010_oauth_identities"
             )
             assert await connection.run_sync(_diff) == []
             assert (

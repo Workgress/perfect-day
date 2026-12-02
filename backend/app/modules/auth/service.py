@@ -161,6 +161,28 @@ class AuthService:
             issued = await self._issue_session(user.id, datetime.now(UTC), ip, user_agent)
         return issued
 
+    async def oauth_login(
+        self, provider: str, subject: str, ip: str | None, user_agent: str | None
+    ) -> IssuedSession:
+        """Only a server-verified, previously linked provider identity can sign in."""
+        if self.settings.jwt_secret is None:
+            raise unavailable()
+        async with self.session.begin():
+            user_id = await self.repository.external_identity_owner(provider, subject)
+            if user_id is None:
+                raise AppError(
+                    409, "OAUTH_ACCOUNT_NOT_LINKED", "Аккаунт провайдера ещё не привязан"
+                )
+            user = await self.repository.lock_user(user_id)
+            if user is None or not user.is_active or user.deleted_at is not None:
+                raise authentication_required()
+            if not user.is_email_verified:
+                raise AppError(403, "EMAIL_NOT_VERIFIED", "Подтвердите email")
+            if await self.repository.external_identity_owner(provider, subject) != user_id:
+                raise authentication_required()
+            issued = await self._issue_session(user_id, datetime.now(UTC), ip, user_agent)
+        return issued
+
     async def refresh(
         self,
         token: str | None,

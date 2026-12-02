@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.errors import ERROR_RESPONSES, register_error_handlers
 from app.core.redis import create_redis
 from app.db.session import create_engine, create_sessionmaker
+from app.modules.auth.oauth_router import router as oauth_router
 from app.modules.auth.router import router as auth_router
 from app.modules.biorhythm.cache import BiorhythmCache
 from app.modules.biorhythm.router import router as biorhythm_router
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(meta_router, prefix=settings.api_prefix)
     app.include_router(auth_router, prefix=settings.api_prefix)
+    app.include_router(oauth_router, prefix=settings.api_prefix)
     app.include_router(profile_router, prefix=settings.api_prefix)
     app.include_router(onboarding_router, prefix=settings.api_prefix)
     app.include_router(biorhythm_router, prefix=settings.api_prefix)
