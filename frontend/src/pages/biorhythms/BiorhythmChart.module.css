@@ -1,4 +1,4 @@
-.chart {
+﻿.chart {
   min-width: 0;
 }
 .controls,
@@ -16,6 +16,10 @@
 }
 .legend {
   flex-wrap: wrap;
+}
+.tableButton[data-size='m'] {
+  width: 170px;
+  height: 44px;
 }
 .legendButton[data-size='m'] {
   height: 36px;
@@ -51,6 +55,8 @@
   background: var(--cycle-color);
 }
 .criticalToggle {
+  justify-content: flex-end;
+  margin-bottom: var(--space-16);
   gap: 10px;
   color: var(--text-secondary);
   font: 500 14px / 20px var(--font-sans);
@@ -233,36 +239,6 @@
   color: var(--text-secondary);
   border-radius: var(--radius-sm);
 }
-.tableDetails {
-  margin-top: var(--space-24);
-  color: var(--text-secondary);
-  font: 400 13px / 18px var(--font-sans);
-}
-.tableDetails summary {
-  width: fit-content;
-  padding-block: var(--space-8);
-  cursor: pointer;
-}
-.tableScroll {
-  max-width: 100%;
-  overflow-x: auto;
-  margin-top: var(--space-8);
-}
-.tableScroll table {
-  width: 100%;
-  border-collapse: collapse;
-  white-space: nowrap;
-  text-align: left;
-}
-.tableScroll th,
-.tableScroll td {
-  padding: var(--space-12);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.tableScroll caption {
-  padding: var(--space-12);
-  text-align: left;
-}
 @media (max-width: 1200px) {
   .summaries {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -291,6 +267,9 @@
     min-height: 44px;
     width: 100%;
     justify-content: space-between;
+  }
+  .tableButton {
+    margin-left: auto;
   }
   .tooltip {
     position: static;
