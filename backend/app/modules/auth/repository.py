@@ -1,11 +1,17 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.auth.models import AuthSession, EmailToken, EmailTokenPurpose, RefreshToken
+from app.modules.auth.models import (
+    AuthSession,
+    EmailToken,
+    EmailTokenPurpose,
+    ExternalIdentity,
+    RefreshToken,
+)
 from app.modules.users.models import User
 
 
@@ -13,7 +19,14 @@ class AuthRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create_user(self, email: str, password_hash: str) -> User | None:
+    async def external_identity_owner(self, provider: str, subject: str) -> UUID | None:
+        return await self.session.scalar(
+            select(ExternalIdentity.user_id).where(
+                ExternalIdentity.provider == provider, ExternalIdentity.subject == subject
+            )
+        )
+
+    async def create_user(self, email: str, password_hash: str | None) -> User | None:
         statement = (
             insert(User)
             .values(email=email, password_hash=password_hash)
@@ -21,6 +34,19 @@ class AuthRepository:
             .returning(User)
         )
         return await self.session.scalar(statement)
+
+    async def add_external_identity(self, user_id: UUID, provider: str, subject: str) -> None:
+        self.session.add(ExternalIdentity(user_id=user_id, provider=provider, subject=subject))
+        await self.session.flush()
+
+    async def lock_external_identity(self, provider: str, subject: str) -> None:
+        # Serialize first login before a user row exists. Hash collisions only serialize
+        # unrelated registrations; identity uniqueness is still enforced by PostgreSQL.
+        await self.session.execute(
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"oauth:{provider}:{subject}", 0))
+            )
+        )
 
     async def lock_user_by_email(self, email: str) -> User | None:
         return await self.session.scalar(

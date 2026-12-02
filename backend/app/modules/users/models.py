@@ -24,7 +24,8 @@ class User(UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(CITEXT, unique=True)
-    password_hash: Mapped[str]
+    password_hash: Mapped[str | None]
+    oauth_verification_binding_hash: Mapped[str | None] = mapped_column(String(64))
     is_email_verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     deleted_at: Mapped[datetime | None]

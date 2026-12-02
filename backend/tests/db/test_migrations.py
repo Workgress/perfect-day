@@ -29,6 +29,7 @@ EXPECTED_TABLES = {
     "email_tokens",
     "onboarding_completions",
     "task_replan_receipts",
+    "external_identities",
 }
 
 
@@ -61,6 +62,115 @@ async def test_migrations_match_models(engine: AsyncEngine) -> None:
         diff = await connection.run_sync(_diff)
 
     assert diff == []
+
+
+async def test_passwordless_migration_refuses_lossy_downgrade(
+    engine: AsyncEngine, alembic_config: Config
+) -> None:
+    user_id = uuid4()
+    async with engine.begin() as connection:
+        await connection.execute(
+            User.__table__.insert().values(
+                id=user_id,
+                email=f"passwordless-{user_id}@example.ru",
+                password_hash=None,
+                is_email_verified=True,
+            )
+        )
+    try:
+        with pytest.raises(RuntimeError, match="passwordless users"):
+            await asyncio.to_thread(command.downgrade, alembic_config, "0010_oauth_identities")
+        async with engine.connect() as connection:
+            assert await connection.scalar(select(User.id).where(User.id == user_id)) == user_id
+            assert await connection.run_sync(_diff) == []
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
+@pytest.mark.parametrize("starting_revision", ["0010", "0011_oauth_registration"])
+async def test_merge_upgrade_preserves_data_from_either_published_branch(
+    engine: AsyncEngine, alembic_config: Config, starting_revision: str
+) -> None:
+    user_id = uuid4()
+    password = None if starting_revision == "0011_oauth_registration" else "preserved-password-hash"
+    try:
+        # Reconstruct a database with only one branch, not both heads left by downgrade.
+        await asyncio.to_thread(command.downgrade, alembic_config, "0009")
+        await asyncio.to_thread(command.upgrade, alembic_config, starting_revision)
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO users (id, email, password_hash, is_email_verified) "
+                    "VALUES (:id, :email, :password, true)"
+                ),
+                {"id": user_id, "email": f"merge-{user_id}@example.ru", "password": password},
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO user_profiles (user_id, timezone, display_name) "
+                    "VALUES (:id, 'Asia/Yekaterinburg', 'Сохранённый профиль')"
+                ),
+                {"id": user_id},
+            )
+            if starting_revision == "0010":
+                await connection.execute(
+                    text(
+                        "UPDATE user_profiles SET short_break_duration_min=20, "
+                        "long_break_duration_min=40 WHERE user_id=:id"
+                    ),
+                    {"id": user_id},
+                )
+            else:
+                await connection.execute(
+                    text(
+                        "INSERT INTO external_identities (user_id, provider, subject) "
+                        "VALUES (:id, 'google', :subject)"
+                    ),
+                    {"id": user_id, "subject": str(user_id)},
+                )
+
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+        async with engine.connect() as connection:
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == (
+                "0012_merge_oauth_profile"
+            )
+            assert await connection.run_sync(_diff) == []
+            user = (
+                await connection.execute(
+                    text("SELECT password_hash, is_email_verified FROM users WHERE id=:id"),
+                    {"id": user_id},
+                )
+            ).one()
+            assert tuple(user) == (password, True)
+            profile = (
+                await connection.execute(
+                    text(
+                        "SELECT timezone, display_name, short_break_duration_min, "
+                        "long_break_duration_min FROM user_profiles WHERE user_id=:id"
+                    ),
+                    {"id": user_id},
+                )
+            ).one()
+            assert tuple(profile) == (
+                "Asia/Yekaterinburg",
+                "Сохранённый профиль",
+                20 if starting_revision == "0010" else 15,
+                40 if starting_revision == "0010" else 30,
+            )
+            if starting_revision == "0011_oauth_registration":
+                assert (
+                    await connection.scalar(
+                        text("SELECT user_id FROM external_identities WHERE subject=:subject"),
+                        {"subject": str(user_id)},
+                    )
+                    == user_id
+                )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(delete(User).where(User.id == user_id))
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
 
 
 async def test_auth_migration_round_trip_preserves_existing_users(
@@ -187,7 +297,13 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
                 await connection.execute(text("UPDATE alembic_version SET version_num='0006'"))
                 expected_deadline = precise_deadline
             before_user = (
-                await connection.execute(text("SELECT * FROM users WHERE id=:id"), {"id": user_id})
+                await connection.execute(
+                    text(
+                        "SELECT id, email, password_hash, is_email_verified, is_active, "
+                        "deleted_at, created_at, updated_at FROM users WHERE id=:id"
+                    ),
+                    {"id": user_id},
+                )
             ).one()
             before_profile = (
                 (
@@ -218,11 +334,18 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
         await asyncio.to_thread(command.upgrade, alembic_config, "head")
         async with engine.connect() as connection:
             assert (
-                await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0010"
+                await connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0012_merge_oauth_profile"
             )
             assert await connection.run_sync(_diff) == []
             assert (
-                await connection.execute(text("SELECT * FROM users WHERE id=:id"), {"id": user_id})
+                await connection.execute(
+                    text(
+                        "SELECT id, email, password_hash, is_email_verified, is_active, "
+                        "deleted_at, created_at, updated_at FROM users WHERE id=:id"
+                    ),
+                    {"id": user_id},
+                )
             ).one() == before_user
             assert (
                 await connection.execute(

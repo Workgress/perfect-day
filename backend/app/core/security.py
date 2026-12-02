@@ -80,11 +80,14 @@ async def hash_password(password: str) -> str:
     return await run_in_threadpool(_password_hash.hash, password)
 
 
-async def verify_password(password: str, password_hash: str) -> bool:
+async def verify_password(password: str, password_hash: str | None) -> bool:
     if len(password) > MAX_PASSWORD_LENGTH:
         return False
     try:
-        return await run_in_threadpool(_password_hash.verify, password, password_hash)
+        valid = await run_in_threadpool(
+            _password_hash.verify, password, password_hash or DUMMY_PASSWORD_HASH
+        )
+        return valid and password_hash is not None
     except UnknownHashError:
         return False
 

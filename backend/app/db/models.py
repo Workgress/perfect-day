@@ -1,5 +1,5 @@
 from app.db.base import Base
-from app.modules.auth.models import AuthSession, EmailToken, RefreshToken
+from app.modules.auth.models import AuthSession, EmailToken, ExternalIdentity, RefreshToken
 from app.modules.schedule.models import (
     OnboardingCompletion,
     Schedule,
@@ -13,6 +13,7 @@ __all__ = [
     "AuthSession",
     "Base",
     "EmailToken",
+    "ExternalIdentity",
     "OnboardingCompletion",
     "RefreshToken",
     "Schedule",

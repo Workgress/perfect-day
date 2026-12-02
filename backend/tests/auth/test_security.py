@@ -62,8 +62,8 @@ async def test_password_whitespace_is_significant() -> None:
     assert not await verify_password("space123", hashed)
 
 
-@pytest.mark.parametrize("hashed", ["not-a-hash", "$argon2id$broken", ""])
-async def test_invalid_hash_does_not_raise(hashed: str) -> None:
+@pytest.mark.parametrize("hashed", ["not-a-hash", "$argon2id$broken", "", None])
+async def test_invalid_hash_does_not_raise(hashed: str | None) -> None:
     assert not await verify_password("Valid123", hashed)
 
 
