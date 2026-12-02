@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import cast
 from uuid import UUID, uuid4
@@ -29,7 +29,11 @@ from app.modules.planner.contracts import (
     TaskRef,
 )
 from app.modules.planner.engine import build_schedule
-from app.modules.planner.replan import preserve_reservations, replan_remaining_day
+from app.modules.planner.replan import (
+    adapt_previous_timezone,
+    preserve_reservations,
+    replan_remaining_day,
+)
 from app.modules.planner.time_grid import PlannerTimeError, make_time_grid
 from app.modules.schedule.adapters import (
     profile_snapshot,
@@ -53,6 +57,7 @@ from app.modules.schedule.planning_schemas import (
     PlacementCheckResponse,
     PlacementRefusal,
 )
+from app.modules.schedule.profile_policy import SCHEDULE_PROFILE_FIELDS, profile_replan_days
 from app.modules.schedule.repository import ScheduleRepository
 from app.modules.schedule.schemas import OnboardingRequest, PlanPreview, PreviewSlot
 from app.modules.schedule.task_policy import task_replan_scope
@@ -419,6 +424,7 @@ class ScheduleService:
         allow_date_change: bool = False,
         expected_version: int | None = None,
         started_interval: tuple[UUID, Interval] | None = None,
+        reference_time: datetime | None = None,
     ) -> ReplanResult:
         async with self.mutation(user_id):
             state = await self.profiles.get_profile(user_id)
@@ -430,7 +436,7 @@ class ScheduleService:
             now = (
                 started_interval[1].start
                 if started_interval is not None
-                else to_utc(self.clock.now())
+                else to_utc(reference_time if reference_time is not None else self.clock.now())
             )
             days = tuple(day + timedelta(days=i) for i in range(min(7, (date.max - day).days) + 1))
             active = await self.repository.active(user_id, days)
@@ -478,13 +484,54 @@ class ScheduleService:
                         raise ConstraintError("TASK_CONTEXT_MISMATCH", "Задача не принадлежит дню")
                     previous = with_started_interval(previous, task_snapshot(row), interval)
                 future = tuple(
-                    FutureDay(selected, ctx.tasks, preserve_reservations(ctx, saved))
+                    FutureDay(
+                        selected,
+                        ctx.tasks,
+                        preserve_reservations(
+                            ctx,
+                            adapt_previous_timezone(
+                                ctx,
+                                saved,
+                                active[selected].summary.get("timezone")
+                                if trigger == ScheduleTrigger.PROFILE_CHANGED and selected in active
+                                else None,
+                            ),
+                        ),
+                    )
                     for selected, (ctx, saved) in snapshots.items()
                     if selected != day
                 )
                 source = replace(source, future_days=future)
-                calculated = replan_remaining_day(source, previous)
+                calculated = replan_remaining_day(
+                    source,
+                    previous,
+                    previous_timezone=active[day].summary.get("timezone")
+                    if trigger == ScheduleTrigger.PROFILE_CHANGED and day in active
+                    else None,
+                )
             except ConstraintError as exc:
+                if trigger == ScheduleTrigger.PROFILE_CHANGED:
+                    conflict_task = (
+                        by_id.get(exc.task.task_id)
+                        if exc.task is not None and exc.task.task_id is not None
+                        else None
+                    )
+                    conflict_day = conflict_task.planned_date if conflict_task is not None else day
+                    conflict_schedule = active.get(conflict_day)
+                    raise AppError(
+                        409,
+                        "PROFILE_SCHEDULE_CONFLICT",
+                        "Новый режим несовместим с закреплением или сохранённой историей",
+                        {
+                            "reason_code": exc.code,
+                            "planned_date": conflict_day.isoformat(),
+                            "task_id": str(exc.task.task_id) if exc.task is not None else None,
+                            "timezone": profile.timezone,
+                            "schedule_timezone": conflict_schedule.summary.get("timezone")
+                            if conflict_schedule is not None
+                            else None,
+                        },
+                    ) from exc
                 raise AppError(
                     409,
                     "CONFLICT",
@@ -580,12 +627,19 @@ class ScheduleService:
             await self.session.flush()
 
     async def profile_changed(self, event: ProfileChanged) -> None:
-        state = await self.profiles.get_profile(event.user_id)
-        if state is None or state.onboarding_completed_at is None:
+        if not event.changed_fields & SCHEDULE_PROFILE_FIELDS:
             return
-        day = to_utc(event.occurred_at).astimezone(parse_timezone(state.timezone)).date()
-        # Profile PATCH already owns the parent lock and the outer transaction.
-        # Existing future versions must also reflect the new profile, not just today's plan.
-        days = {day, *await self.repository.active_dates(event.user_id, day)}
-        for selected in sorted(days):
-            await self.replan(event.user_id, selected, ScheduleTrigger.PROFILE_CHANGED)
+        async with self.mutation(event.user_id):
+            state = await self.profiles.get_profile(event.user_id)
+            if state is None or state.onboarding_completed_at is None:
+                return
+            now = to_utc(event.occurred_at)
+            since = now.date() - timedelta(days=min(2, (now.date() - date.min).days))
+            saved = await self.repository.active_timezones(event.user_id, since)
+            for selected in profile_replan_days(state.timezone, now, saved):
+                await self.replan(
+                    event.user_id,
+                    selected,
+                    ScheduleTrigger.PROFILE_CHANGED,
+                    reference_time=now,
+                )

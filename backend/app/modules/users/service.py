@@ -182,16 +182,15 @@ class ProfileService:
         before_commit: ProfileChangedHandler | None = None,
     ) -> ProfileDocument:
         """Replan atomically through before_commit, then dispatch post-commit notifications."""
+        event = None
         async with self.session.begin():
             result = await self.update_profile(user_id, patch)
-            if result.changed_fields and before_commit is not None:
-                await before_commit(
-                    ProfileChanged(user_id, result.changed_fields, to_utc(self.clock.now()))
-                )
-        if result.changed_fields:
-            await on_changed(
-                ProfileChanged(user_id, result.changed_fields, to_utc(self.clock.now()))
-            )
+            if result.changed_fields:
+                event = ProfileChanged(user_id, result.changed_fields, to_utc(self.clock.now()))
+                if before_commit is not None:
+                    await before_commit(event)
+        if event is not None:
+            await on_changed(event)
         return result.document
 
     async def update_profile(self, user_id: UUID, patch: ProfilePatch) -> ProfileUpdate:

@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
 
+from app.core.time import LocalTimeError, local_day_bounds, parse_timezone
 from app.modules.planner.constraints import ConstraintError, overlaps, profile_lunches
 from app.modules.planner.contracts import (
     Interval,
@@ -18,7 +19,7 @@ from app.modules.planner.contracts import (
 from app.modules.planner.engine import build_schedule
 from app.modules.planner.explanations import explain_slots
 from app.modules.planner.policy import day_policy
-from app.modules.planner.time_grid import TimeGrid, make_time_grid
+from app.modules.planner.time_grid import PlannerTimeError, TimeGrid, make_time_grid
 
 
 def _validate_previous(slots: tuple[PlanSlot, ...], grid: TimeGrid) -> None:
@@ -150,6 +151,37 @@ def _validate_pin_history(context: PlanContext, previous: tuple[PlanSlot, ...]) 
             )
 
 
+def adapt_previous_timezone(
+    context: PlanContext, previous: tuple[PlanSlot, ...], previous_timezone: str | None
+) -> tuple[PlanSlot, ...]:
+    if previous_timezone is None or previous_timezone == context.profile.timezone:
+        return previous
+    grid = make_time_grid(context)
+    try:
+        start, end = local_day_bounds(context.day, parse_timezone(previous_timezone))
+    except (LocalTimeError, OverflowError) as exc:
+        code = exc.code if isinstance(exc, LocalTimeError) else "DATE_RANGE_UNSUPPORTED"
+        raise PlannerTimeError("planned_date", code, str(exc)) from exc
+    _validate_previous(previous, replace(grid, day_bounds=Interval(start, end)))
+    for slot in preserve_reservations(context, previous):
+        if (
+            not grid.day_bounds.start
+            <= slot.interval.start
+            < slot.interval.end
+            <= grid.day_bounds.end
+        ):
+            raise ConstraintError(
+                "FIXED_OUTSIDE_DAY",
+                "Сохранённый интервал не помещается в дату нового часового пояса",
+                slot.task,
+            )
+    return tuple(
+        slot
+        for slot in previous
+        if grid.day_bounds.start <= slot.interval.start < slot.interval.end <= grid.day_bounds.end
+    )
+
+
 def _with_lunch(
     context: PlanContext, grid: TimeGrid, preserved: tuple[PlanSlot, ...]
 ) -> tuple[PlanSlot, ...]:
@@ -228,7 +260,10 @@ def _changes(
 
 
 def replan_remaining_day(
-    context: PlanContext, previous_slots: tuple[PlanSlot, ...] = ()
+    context: PlanContext,
+    previous_slots: tuple[PlanSlot, ...] = (),
+    *,
+    previous_timezone: str | None = None,
 ) -> ReplanResult:
     """Rebuild around past/started/done/current pins, using current task/profile snapshots.
 
@@ -244,11 +279,12 @@ def replan_remaining_day(
     """
     if context.mode != "replan":
         raise ValueError("Remaining-day replanning requires replan mode")
-    previous = tuple(previous_slots)
+    original = tuple(previous_slots)
+    previous = adapt_previous_timezone(context, original, previous_timezone)
     grid = make_time_grid(context)
     _validate_previous(previous, grid)
     _validate_pin_history(context, previous)
     preserved = _with_lunch(context, grid, preserve_reservations(context, previous))
     prepared = replace(context, fixed_slots=preserved, include_profile_lunch=False)
     plan = build_schedule(prepared)
-    return ReplanResult(plan, _changes(context, previous, plan))
+    return ReplanResult(plan, _changes(context, original, plan))

@@ -171,3 +171,15 @@ class ScheduleRepository:
             .order_by(Schedule.date)
         )
         return tuple(rows)
+
+    async def active_timezones(
+        self, user_id: UUID, since: date
+    ) -> tuple[tuple[date, str | None], ...]:
+        rows = await self.session.execute(
+            select(Schedule.date, Schedule.summary["timezone"].as_string())
+            .where(
+                Schedule.user_id == user_id, Schedule.is_active.is_(True), Schedule.date >= since
+            )
+            .order_by(Schedule.date)
+        )
+        return tuple((day, timezone) for day, timezone in rows)
