@@ -271,6 +271,7 @@ def cases() -> tuple[Case, ...]:
             birth_utc=at(12, day=day) - timedelta(days=2),
             timezone="Europe/Berlin",
             work_start=time.min,
+            wake_time=time.min,
             work_end=time(5),
             lunch_duration_min=0,
         )
@@ -333,6 +334,7 @@ def http_preview_cases() -> list[dict[str, Any]]:
                     ctx.profile,
                     birth_utc=at(12, day=day) - timedelta(days=2),
                     work_start=time.min,
+                    wake_time=time.min,
                     work_end=time(5),
                 ),
             )
@@ -349,7 +351,9 @@ def http_preview_cases() -> list[dict[str, Any]]:
                     "timezone": zone,
                     "work_start": ctx.profile.work_start.isoformat(),
                     "work_end": ctx.profile.work_end.isoformat(),
-                    "sleep_time": "23:00:00",
+                    "sleep_time": ctx.profile.sleep_time.isoformat(),
+                    "wake_time": ctx.profile.wake_time.isoformat(),
+                    "work_days": list(ctx.profile.work_days),
                 },
                 "request": {
                     "planned_date": ctx.day.isoformat(),

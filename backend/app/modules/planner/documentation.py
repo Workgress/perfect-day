@@ -12,6 +12,10 @@ def rules() -> dict[str, Any]:
         "algorithm_version": config.ALGORITHM_VERSION,
         "biorhythm_version": BIO_VERSION,
         "time": {
+            "availability": (
+                "configured work days intersected with awake time; shared with calendar"
+            ),
+            "dst_boundaries": "fold: earliest start/latest end; gap: shift forward by offset",
             "birth_scale": "UTC; unknown birth time is 12:00 UTC",
             "intervals": "half-open UTC",
             "local_day": "IANA zone; DST may give 23/25 hours",
@@ -59,6 +63,7 @@ def rules() -> dict[str, Any]:
             "short_break_minutes": config.SHORT_BREAK_MINUTES,
             "long_break_minutes": config.LONG_BREAK_MINUTES,
             "break_rule": "maximum applicable break, not sum; lunch/rest can fulfill it",
+            "break_settings": "profile values override the listed defaults in every calculation",
             "deadline": "inclusive local calendar date -> exclusive next local midnight",
         },
         "load": {
@@ -115,8 +120,8 @@ PREVIEW_EXAMPLE: dict[str, Any] = {
 }
 DESCRIPTION = f"""
 Версия планировщика `{config.ALGORITHM_VERSION}`. Рабочее окно и IANA-пояс берутся из
-сохранённого профиля; фиксированный `wake_time` и выходной по умолчанию не запрещают явно
-запрошенный текущий день. Все интервалы считаются в UTC, длительности — в реальных минутах.
+сохранённого профиля; рабочие дни, сон и пробуждение ограничивают доступное время.
+Все интервалы считаются в UTC, длительности — в реальных минутах.
 Сетка 15 минут привязана к work_start, начало не раньше now; задача неделима.
 Типы: intellectual/physical/creative/routine. Детерминированная жадная сортировка:
 приоритет, интенсивность, длительность, время создания, ID.
@@ -125,7 +130,8 @@ DESCRIPTION = f"""
 Приоритет не умножает оценку. Для рутины используется 1 - max трёх оценок.
 Критические дни снижают бюджет до 80/65/50%, любой минимум дополнительно умножает на 0.9;
 двойной/тройной день требует 1/2 блока отдыха по 30 минут. Бюджеты округляются вниз один раз.
-Обед, перерывы и отдых исключаются из доступных интервалов. Preview/initial не переносят
+Обед, перерывы и отдых исключаются из доступных интервалов. Правила перерывов берутся
+из профиля. Preview/initial не переносят
 первые задачи на другую дату. Персональные ответы — Cache-Control: no-store.
 Preview возвращает только исходные индексы и местные HH:mm:00, без постоянных task ID.
 Частичный preview — 200; та же нехватка места при complete — 409 PLAN_CAPACITY_EXCEEDED.

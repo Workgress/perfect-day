@@ -36,13 +36,15 @@ def context(
         chronotype="dove",
         work_start=start,
         work_end=end,
-        sleep_time=time(1),
+        sleep_time=time(23, 59),
+        wake_time=time.min,
+        work_days=(1, 2, 3, 4, 5, 6, 7),
     )
     return PlanContext(profile, day, now, (), mode)
 
 
 def test_planner_configuration_does_not_change_biorhythm_version() -> None:
-    assert ALGORITHM_VERSION == "planner-1.1.0"
+    assert ALGORITHM_VERSION == "planner-1.2.0"
     assert BIO_VERSION == "1.0.0"
     assert GRID_STEP_MINUTES == 15
 
@@ -124,7 +126,7 @@ def test_past_day_has_no_new_candidates_and_future_day_has_full_window() -> None
     assert future.available_window == future.work_window and len(future.starts) == 40
 
 
-def test_explicit_weekend_and_early_window_are_not_cut_by_hidden_profile_defaults() -> None:
+def test_early_window_uses_configured_weekend_and_wake_time() -> None:
     grid = make_time_grid(context(start=time(4), end=time(10), mode="preview"))
     assert DAY.isoweekday() == 6
     assert grid.starts[0].time() == time(4)
@@ -224,20 +226,19 @@ def test_only_persisted_intervals_may_cross_a_spring_gap_in_elapsed_time() -> No
 
 
 @pytest.mark.parametrize(
-    ("day", "start", "end", "field", "code"),
+    ("day", "start", "end", "minutes"),
     [
-        (date(2026, 3, 29), time(2, 30), time(4), "work_start", "LOCAL_TIME_NONEXISTENT"),
-        (date(2026, 3, 29), time(1), time(2, 30), "work_end", "LOCAL_TIME_NONEXISTENT"),
-        (date(2026, 10, 25), time(2, 30), time(4), "work_start", "LOCAL_TIME_AMBIGUOUS"),
-        (date(2026, 10, 25), time(1), time(2, 30), "work_end", "LOCAL_TIME_AMBIGUOUS"),
+        (date(2026, 3, 29), time(2, 30), time(4), 30),
+        (date(2026, 3, 29), time(1), time(2, 30), 90),
+        (date(2026, 10, 25), time(2, 30), time(4), 150),
+        (date(2026, 10, 25), time(1), time(2, 30), 150),
     ],
 )
-def test_ambiguous_or_nonexistent_work_boundary_is_not_guessed(
-    day: date, start: time, end: time, field: str, code: str
+def test_work_boundary_uses_shared_calendar_dst_policy(
+    day: date, start: time, end: time, minutes: int
 ) -> None:
-    with pytest.raises(PlannerTimeError) as error:
-        make_time_grid(context(day=day, zone="Europe/Berlin", start=start, end=end))
-    assert (error.value.field, error.value.code) == (field, code)
+    grid = make_time_grid(context(day=day, zone="Europe/Berlin", start=start, end=end))
+    assert grid.work_window.end - grid.work_window.start == timedelta(minutes=minutes)
 
 
 @pytest.mark.parametrize(

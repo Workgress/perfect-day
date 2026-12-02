@@ -32,7 +32,7 @@ from tests.integration.test_schedule_read_api import engine as engine
 from tests.integration.test_schedule_read_api import migrated_url as migrated_url
 from tests.integration.test_schedule_read_api import schedule_api as schedule_api
 from tests.integration.test_schedule_read_api import tasks_api as tasks_api
-from tests.integration.test_tasks_api import TasksAPI
+from tests.integration.test_tasks_api import NOW, TasksAPI
 
 pytestmark = pytest.mark.docker
 
@@ -54,6 +54,213 @@ async def seed_pending(api: TasksAPI) -> str:
         assert user is not None
         task = await make_task(session, user, planned_date=DAY, type="routine", duration_min=30)
         return str(task.id)
+
+
+async def test_profile_conflict_returns_details_and_rolls_back_all_changes(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    await create_task(api)
+    future = DAY + timedelta(days=28)
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        user = await session.get(User, api.user_id)
+        assert user is not None
+        task = await make_task(
+            session,
+            user,
+            type="routine",
+            duration_min=30,
+            planned_date=future,
+            is_pinned=True,
+            pinned_start=datetime(future.year, future.month, future.day, 11, tzinfo=UTC),
+        )
+        task_id = str(task.id)
+        await ScheduleService(session, FrozenClock(NOW)).replan(
+            api.user_id,
+            future,
+            ScheduleTrigger.INITIAL,
+        )
+    before = await snapshot(api)
+    response = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={"work_end": "15:00:00"},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 409, response.text
+    assert response.headers["cache-control"] == "no-store"
+    error = response.json()["error"]
+    assert error["code"] == "PROFILE_SCHEDULE_CONFLICT"
+    assert error["details"]["planned_date"] == future.isoformat()
+    assert error["details"]["task_id"] == task_id
+    assert error["details"]["reason_code"] == "OUTSIDE_WORK_WINDOW"
+    assert await snapshot(api) == before
+
+
+async def test_name_change_does_not_change_schedule_version(schedule_api: TasksAPI) -> None:
+    api = schedule_api
+    await create_task(api)
+    before = (await get_schedule(api)).json()
+    response = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={"display_name": "Новое имя"},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 200 and response.json()["display_name"] == "Новое имя"
+    assert (await get_schedule(api)).json() == before
+
+
+async def test_profile_update_invalidates_previously_read_schedule_version(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    await create_task(api)
+    before = (await get_schedule(api)).json()
+    response = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={"chronotype": "owl"},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 200, response.text
+    current = (await get_schedule(api)).json()
+    assert current["version"] == before["version"] + 1
+    rejected = await call(
+        api,
+        "POST",
+        "replan",
+        {
+            "planned_date": DAY.isoformat(),
+            "schedule_version": before["version"],
+        },
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "SCHEDULE_VERSION_CONFLICT"
+    assert (await get_schedule(api)).json() == current
+
+
+async def test_saved_sleep_settings_control_generation_and_manual_checks(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    updated = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={"wake_time": "16:00:00", "sleep_time": "18:00:00"},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert updated.status_code == 200, updated.text
+    task = await create_task(api)
+    plan = (await get_schedule(api)).json()
+    own = next(slot for slot in plan["slots"] if slot["task_id"] == task["id"])
+    awake = datetime(DAY.year, DAY.month, DAY.day, 11, tzinfo=UTC)
+    sleep = datetime(DAY.year, DAY.month, DAY.day, 13, tzinfo=UTC)
+    assert (
+        awake
+        <= datetime.fromisoformat(own["start_at"])
+        < datetime.fromisoformat(own["end_at"])
+        <= sleep
+    )
+    before = await snapshot(api)
+    result = await call(
+        api,
+        "POST",
+        "check-placement",
+        {
+            "task_id": task["id"],
+            "version": task["version"],
+            "planned_date": DAY.isoformat(),
+            "start_at": awake.isoformat(),
+            "end_at": (awake + timedelta(minutes=30)).isoformat(),
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["allowed"]
+    rejected = await call(
+        api,
+        "POST",
+        "check-placement",
+        {
+            "task_id": task["id"],
+            "version": task["version"],
+            "planned_date": DAY.isoformat(),
+            "start_at": (awake - timedelta(minutes=30)).isoformat(),
+            "end_at": awake.isoformat(),
+        },
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert not rejected.json()["allowed"]
+    assert any(reason["code"] == "OUTSIDE_WORK_WINDOW" for reason in rejected.json()["reasons"])
+    assert await snapshot(api) == before
+
+
+async def test_saved_break_rules_control_generation_replan_and_manual_checks(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    updated = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={
+            "short_break_after_min": 45,
+            "long_break_after_min": 90,
+            "short_break_duration_min": 20,
+        },
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert updated.status_code == 200, updated.text
+    pinned_start = datetime(DAY.year, DAY.month, DAY.day, 3, tzinfo=UTC)
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        user = await session.get(User, api.user_id)
+        assert user is not None
+        await make_task(
+            session,
+            user,
+            planned_date=DAY,
+            type="routine",
+            duration_min=60,
+            is_pinned=True,
+            pinned_start=pinned_start,
+        )
+    task = await create_task(api, duration_min=15)
+    plan = (await get_schedule(api)).json()
+    assert any(
+        slot["kind"] == "break"
+        and datetime.fromisoformat(slot["end_at"]) - datetime.fromisoformat(slot["start_at"])
+        == timedelta(minutes=20)
+        for slot in plan["slots"]
+    )
+    start = pinned_start + timedelta(minutes=75)
+    rejected = await call(
+        api,
+        "POST",
+        "check-placement",
+        {
+            "task_id": task["id"],
+            "version": task["version"],
+            "planned_date": DAY.isoformat(),
+            "start_at": start.isoformat(),
+            "end_at": (start + timedelta(minutes=15)).isoformat(),
+        },
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert not rejected.json()["allowed"]
+    assert any(
+        reason["code"] in {"INSUFFICIENT_BREAK", "INTERVAL_OCCUPIED"}
+        for reason in rejected.json()["reasons"]
+    )
+    replanned = await call(
+        api,
+        "POST",
+        "replan",
+        {
+            "planned_date": DAY.isoformat(),
+            "schedule_version": plan["version"],
+        },
+    )
+    assert replanned.status_code == 200, replanned.text
+    assert any(
+        slot["kind"] == "break"
+        and datetime.fromisoformat(slot["end_at"]) - datetime.fromisoformat(slot["start_at"])
+        == timedelta(minutes=20)
+        for slot in replanned.json()["schedule"]["slots"]
+    )
 
 
 async def test_details_exposes_one_saved_version_without_writes_or_calculation(

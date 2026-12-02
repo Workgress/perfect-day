@@ -44,7 +44,9 @@ async def test_task_change_core_storage_reader_fixture(
         setattr(
             profile,
             field,
-            time.fromisoformat(value) if field in {"work_start", "work_end"} else value,
+            time.fromisoformat(value)
+            if field in {"work_start", "work_end", "wake_time", "sleep_time", "lunch_start"}
+            else value,
         )
     scheduler = ScheduleService(session, clock)
     aliases: dict[str, UUID] = {}

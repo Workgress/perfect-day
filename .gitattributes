@@ -3,3 +3,4 @@
 /contracts/fixtures/planner_cases.json text eol=lf
 /contracts/fixtures/schedule_update_cases.json text eol=lf
 /contracts/fixtures/schedule_read.schema.json text eol=lf
+/contracts/fixtures/calendar_period.contract.json text eol=lf

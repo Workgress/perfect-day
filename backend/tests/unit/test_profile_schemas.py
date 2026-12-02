@@ -21,6 +21,16 @@ def test_only_contract_fields_are_publicly_editable() -> None:
         "work_start",
         "work_end",
         "sleep_time",
+        "display_name",
+        "wake_time",
+        "work_days",
+        "lunch_start",
+        "lunch_duration_min",
+        "short_break_duration_min",
+        "long_break_duration_min",
+        "short_break_after_min",
+        "long_break_after_min",
+        "intensity_gap_min",
     }
 
 
@@ -73,7 +83,6 @@ def test_required_settings_cannot_be_null(field: str) -> None:
 @pytest.mark.parametrize(
     "field",
     [
-        "display_name",
         "birth_tz",
         "birth_timezone",
         "birth_time_known",
@@ -84,10 +93,6 @@ def test_required_settings_cannot_be_null(field: str) -> None:
         "updated_at",
         "onboarding",
         "completed_at",
-        "work_days",
-        "wake_time",
-        "lunch_start",
-        "lunch_duration_min",
     ],
 )
 def test_private_or_uncontracted_fields_are_rejected(field: str) -> None:

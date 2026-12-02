@@ -31,7 +31,12 @@ def body(*durations: int) -> dict:
 
 async def prepare(api: ProfileAPI) -> None:
     result = await api.patch(
-        {"birth_date": "2026-11-06", "birth_time": "12:00:00", "chronotype": "dove"}
+        {
+            "birth_date": "2026-11-06",
+            "birth_time": "12:00:00",
+            "chronotype": "dove",
+            "work_days": [1, 2, 3, 4, 5, 6, 7],
+        }
     )
     assert result.status_code == 200
 

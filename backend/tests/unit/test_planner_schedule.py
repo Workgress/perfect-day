@@ -47,6 +47,8 @@ def context(
         time(8),
         time(18),
         time(23),
+        work_days=(1, 2, 3, 4, 5, 6, 7),
+        wake_time=time.min,
     )
     return PlanContext(profile, DAY, BEFORE_DAY, tasks, mode, fixed)
 
@@ -83,7 +85,7 @@ def assert_invariants(ctx: PlanContext, result: PlanResult) -> None:
 def test_empty_context_returns_a_valid_day_without_inventing_tasks() -> None:
     ctx = context()
     result = build_schedule(ctx)
-    assert result.algorithm_version == "planner-1.1.0"
+    assert result.algorithm_version == "planner-1.2.0"
     assert result.metrics.planned_min == result.metrics.requested_min == 0
     assert result.metrics.capacity_min == 540
     assert [slot.kind for slot in result.slots] == ["lunch"]

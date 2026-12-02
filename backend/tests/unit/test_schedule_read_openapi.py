@@ -29,6 +29,7 @@ def test_read_route_preserves_onboarding_and_keeps_legacy_get_unchanged() -> Non
     assert "post" in paths["/api/v1/onboarding/complete"]
     assert {path for path in paths if path.startswith("/api/v1/schedule")} == {
         "/api/v1/schedule",
+        "/api/v1/schedule/period",
         "/api/v1/schedule/details",
         "/api/v1/schedule/check-placement",
         "/api/v1/schedule/replan",

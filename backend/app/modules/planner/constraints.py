@@ -1,11 +1,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from itertools import pairwise
 from math import isfinite
 
-from app.core.time import LocalTimeError, local_to_utc, parse_timezone
+from app.core.time import LocalTimeError
+from app.modules.planner.availability import regime_lunch_intervals
 from app.modules.planner.config import (
     CONTINUOUS_LONG_LIMIT_MINUTES,
     CONTINUOUS_SHORT_LIMIT_MINUTES,
@@ -19,6 +20,7 @@ from app.modules.planner.contracts import (
     Interval,
     PlanContext,
     PlanMetrics,
+    PlanProfile,
     PlanSlot,
     PlanTask,
     TaskRef,
@@ -109,22 +111,25 @@ def _uncovered(interval: Interval, covered: tuple[PlanSlot, ...]) -> tuple[Inter
     return tuple(result)
 
 
-def _capacity(work: Interval, slots: tuple[PlanSlot, ...], factor: float) -> int:
-    # Subtract the union, including partially overlapping system slots, exactly once.
-    cursor = work.start
+def _capacity(
+    work: Interval | tuple[Interval, ...], slots: tuple[PlanSlot, ...], factor: float
+) -> int:
     usable_us = 0
     systems = sorted(
         (slot for slot in slots if slot.kind != "task"), key=lambda slot: slot.interval.start
     )
-    for slot in systems:
-        start, end = max(work.start, slot.interval.start), min(work.end, slot.interval.end)
-        if start >= end or end <= cursor:
-            continue
-        if cursor < start:
-            usable_us += (start - cursor) // MICROSECOND
-        cursor = end
-    if cursor < work.end:
-        usable_us += (work.end - cursor) // MICROSECOND
+    for window in (work,) if isinstance(work, Interval) else work:
+        cursor = window.start
+        for slot in systems:
+            start = max(window.start, slot.interval.start)
+            end = min(window.end, slot.interval.end)
+            if start >= end or end <= cursor:
+                continue
+            if cursor < start:
+                usable_us += (start - cursor) // MICROSECOND
+            cursor = end
+        if cursor < window.end:
+            usable_us += (window.end - cursor) // MICROSECOND
     return int(Decimal(usable_us) * Decimal(str(factor)) / Decimal(60_000_000))
 
 
@@ -177,7 +182,7 @@ def _validate_slots(context: PlanContext, grid: TimeGrid, slots: tuple[PlanSlot,
             raise ConstraintError("PAST_START", "Новое размещение находится в прошлом", slot.task)
         if slot.preservation == "pinned" and not task.is_pinned:
             raise ConstraintError("FIXED_TASK_MISMATCH", "Задача не закреплена", slot.task)
-        if not historical and not _inside(slot.interval, grid.work_window):
+        if not historical and not any(_inside(slot.interval, work) for work in grid.work_intervals):
             raise ConstraintError(
                 "OUTSIDE_WORK_WINDOW", "Закрепление находится вне рабочего окна", slot.task
             )
@@ -210,41 +215,55 @@ def _validate_slots(context: PlanContext, grid: TimeGrid, slots: tuple[PlanSlot,
 
 def profile_lunch(context: PlanContext, grid: TimeGrid) -> PlanSlot | None:
     """Profile lunch clipped to work; the remaining-day adapter decides what is historical."""
-    profile = context.profile
-    if profile.lunch_duration_min == 0:
-        return None
+    lunches = profile_lunches(context, grid)
+    return lunches[0] if lunches else None
+
+
+def profile_lunches(context: PlanContext, grid: TimeGrid) -> tuple[PlanSlot, ...]:
     try:
-        start = local_to_utc(
-            datetime.combine(context.day, profile.lunch_start), parse_timezone(profile.timezone)
-        )
-        interval = Interval(start, start + profile.lunch_duration_min * MINUTE)
+        lunches = regime_lunch_intervals(context.day, context.profile)
     except LocalTimeError as exc:
         raise PlannerTimeError("lunch_start", exc.code, str(exc)) from exc
     except OverflowError as exc:
         raise PlannerTimeError(
             "lunch_start", "DATE_RANGE_UNSUPPORTED", "Обед выходит за диапазон дат"
         ) from exc
-    clipped = _intersection(interval, grid.work_window)
-    return PlanSlot("lunch", clipped, preservation="system") if clipped is not None else None
+    return tuple(
+        PlanSlot("lunch", clipped, preservation="system")
+        for lunch in lunches
+        for work in grid.work_intervals
+        if (clipped := _intersection(lunch, work)) is not None
+    )
 
 
-def required_break_minutes(left: PlanTask, right: PlanTask, continuous_min: int) -> int:
+def required_break_minutes(
+    left: PlanTask, right: PlanTask, continuous_min: int, *, profile: PlanProfile | None = None
+) -> int:
     if type(continuous_min) is not int or continuous_min < left.duration_min:
         raise ValueError("continuous_min must include the preceding task")
     required = 0
+    intensity_gap = profile.intensity_gap_min if profile is not None else INTENSITY_GAP_MINUTES
+    short_after = (
+        profile.short_break_after_min if profile is not None else CONTINUOUS_SHORT_LIMIT_MINUTES
+    )
+    long_after = (
+        profile.long_break_after_min if profile is not None else CONTINUOUS_LONG_LIMIT_MINUTES
+    )
+    short = profile.short_break_duration_min if profile is not None else SHORT_BREAK_MINUTES
+    long = profile.long_break_duration_min if profile is not None else LONG_BREAK_MINUTES
     if left.kind in HIGH_INTENSITY_KINDS and right.kind in HIGH_INTENSITY_KINDS:
-        required = INTENSITY_GAP_MINUTES
-    if continuous_min > CONTINUOUS_SHORT_LIMIT_MINUTES:
-        required = SHORT_BREAK_MINUTES
-    if continuous_min > CONTINUOUS_LONG_LIMIT_MINUTES or left.kind == right.kind == "intellectual":
-        required = LONG_BREAK_MINUTES
+        required = intensity_gap
+    if continuous_min > short_after:
+        required = max(required, short)
+    if continuous_min > long_after or left.kind == right.kind == "intellectual":
+        required = max(required, long)
     return required
 
 
 def _breaks(
     context: PlanContext,
     slots: tuple[PlanSlot, ...],
-    work_window: Interval,
+    work_windows: tuple[Interval, ...],
     tasks: dict[TaskRef, PlanTask] | None = None,
 ) -> tuple[PlanSlot, ...]:
     if tasks is None:
@@ -265,7 +284,7 @@ def _breaks(
         assert left_ref is not None and right_ref is not None
         left, right = tasks[left_ref], tasks[right_ref]
         gap = right_slot.interval.start - left_slot.interval.end
-        required = required_break_minutes(left, right, continuous)
+        required = required_break_minutes(left, right, continuous, profile=context.profile)
         historical_right = (
             right_slot.preservation is not None and right_slot.interval.start <= context.now
         )
@@ -274,15 +293,17 @@ def _breaks(
                 "INSUFFICIENT_BREAK", "Недостаточный перерыв между задачами", right.ref
             )
         if required and not historical_right:
-            start = max(left_slot.interval.end, context.now, work_window.start)
-            end = min(left_slot.interval.end + required * MINUTE, work_window.end)
-            if start < end:
+            for window in work_windows:
+                start = max(left_slot.interval.end, context.now, window.start)
+                end = min(left_slot.interval.end + required * MINUTE, window.end)
+                if start >= end:
+                    continue
                 for interval in _uncovered(Interval(start, end), systems):
                     reason = (
                         "BETWEEN_INTELLECTUAL_TASKS"
                         if left.kind == right.kind == "intellectual"
                         else "BREAK_AFTER_LONG_WORK"
-                        if continuous > CONTINUOUS_SHORT_LIMIT_MINUTES
+                        if continuous > context.profile.short_break_after_min
                         else "BETWEEN_INTENSIVE_TASKS"
                     )
                     result.append(
@@ -290,7 +311,7 @@ def _breaks(
                     )
         continuous = (
             right.duration_min
-            if gap >= SHORT_BREAK_MINUTES * MINUTE
+            if gap >= context.profile.short_break_duration_min * MINUTE
             else continuous + right.duration_min
         )
     return tuple(result)
@@ -326,13 +347,14 @@ def prepare_day(
                     preservation="pinned",
                 )
             )
-    lunch = profile_lunch(context, grid) if context.include_profile_lunch else None
-    if lunch is not None and not any(
-        slot.kind == "lunch" and slot.interval == lunch.interval for slot in slots
-    ):
-        slots.append(lunch)
+    for lunch in profile_lunches(context, grid) if context.include_profile_lunch else ():
+        if not any(slot.kind == "lunch" and slot.interval == lunch.interval for slot in slots):
+            slots.append(lunch)
     for interval in rest_intervals:
-        if not _inside(interval, grid.work_window) or interval.start < context.now:
+        if (
+            not any(_inside(interval, work) for work in grid.work_intervals)
+            or interval.start < context.now
+        ):
             raise ConstraintError(
                 "INVALID_REST_INTERVAL", "Новый отдых должен находиться в доступном рабочем окне"
             )
@@ -340,7 +362,7 @@ def prepare_day(
             slots.append(PlanSlot("rest", interval, preservation="system"))
     reserved = tuple(slots)
     _validate_slots(context, grid, reserved)
-    breaks = _breaks(context, reserved, grid.work_window)
+    breaks = _breaks(context, reserved, grid.work_intervals)
     _validate_slots(context, grid, reserved + breaks)
     reserved = tuple(sorted(reserved, key=lambda slot: slot.interval.start))
     total, intense = _totals(context, reserved)
@@ -350,7 +372,7 @@ def prepare_day(
         reserved_slots=reserved,
         required_breaks=breaks,
         load_factor=float(load_factor),
-        capacity_min=_capacity(grid.work_window, reserved + breaks, load_factor),
+        capacity_min=_capacity(grid.work_intervals, reserved + breaks, load_factor),
         high_intensity_cap_min=int(Decimal(HIGH_INTENSITY_CAP_MINUTES) * Decimal(str(load_factor))),
         reserved_task_min=total,
         reserved_high_intensity_min=intense,
@@ -411,7 +433,7 @@ def _check_candidate(
         reasons.append("TASK_ALREADY_RESERVED")
     if interval.end - interval.start != task.duration_min * MINUTE:
         reasons.append("DURATION_MISMATCH")
-    if not _inside(interval, prepared.grid.work_window):
+    if not any(_inside(interval, work) for work in prepared.grid.work_intervals):
         reasons.append("OUTSIDE_WORK_WINDOW")
     if interval.start < context.now:
         reasons.append("PAST_START")
@@ -428,10 +450,10 @@ def _check_candidate(
         return PlacementCheck(tuple(reasons))
     prospective = (*occupied, PlanSlot("task", interval, task=task.ref))
     try:
-        breaks = _breaks(context, prospective, prepared.grid.work_window, tasks)
+        breaks = _breaks(context, prospective, prepared.grid.work_intervals, tasks)
     except ConstraintError as exc:
         return PlacementCheck((exc.code,))
-    capacity = _capacity(prepared.grid.work_window, prospective + breaks, prepared.load_factor)
+    capacity = _capacity(prepared.grid.work_intervals, prospective + breaks, prepared.load_factor)
     total = totals[0] + task.duration_min
     intense = totals[1] + (task.duration_min if task.kind in HIGH_INTENSITY_KINDS else 0)
     if total > capacity:
@@ -473,7 +495,7 @@ def summarize_day(
             task.duration_min for task in prepared.context.tasks if task.status != "skipped"
         ),
         planned_min=planned,
-        capacity_min=_capacity(prepared.grid.work_window, slots, prepared.load_factor),
+        capacity_min=_capacity(prepared.grid.work_intervals, slots, prepared.load_factor),
         high_intensity_min=intense,
         critical_level=critical_level,
         load_factor=prepared.load_factor,

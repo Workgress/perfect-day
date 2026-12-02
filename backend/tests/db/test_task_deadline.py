@@ -9,7 +9,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.modules.tasks.models import Task
-from app.modules.users.models import User, UserProfile
+from app.modules.users.models import User
 from tests.db.factories import make_task, make_user
 
 pytestmark = pytest.mark.docker
@@ -60,9 +60,8 @@ async def test_deadline_migration_preserves_tasks(
             )
             if profile_timezone is not None:
                 await connection.execute(
-                    UserProfile.__table__.insert().values(
-                        user_id=user_id, timezone=profile_timezone
-                    )
+                    text("INSERT INTO user_profiles (user_id, timezone) VALUES (:id, :zone)"),
+                    {"id": user_id, "zone": profile_timezone},
                 )
             before = (
                 await connection.execute(

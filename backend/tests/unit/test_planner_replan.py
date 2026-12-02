@@ -576,6 +576,7 @@ def test_dst_fold_preserves_elapsed_utc_history_even_when_local_clocks_repeat() 
         birth_utc=at(12, day=day) - timedelta(days=2),
         timezone="Europe/Berlin",
         work_start=time.min,
+        wake_time=time.min,
         work_end=time(4),
         lunch_duration_min=0,
     )
@@ -596,6 +597,7 @@ def test_dst_gap_keeps_a_started_task_at_its_original_elapsed_duration() -> None
         birth_utc=at(12, day=day) - timedelta(days=2),
         timezone="Europe/Berlin",
         work_start=time.min,
+        wake_time=time.min,
         work_end=time(5),
         lunch_duration_min=0,
     )

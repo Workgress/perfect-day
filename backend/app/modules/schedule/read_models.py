@@ -6,6 +6,7 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.core.time import parse_timezone, to_utc
 from app.modules.planner.contracts import SlotKind
+from app.modules.tasks.schemas import TaskDate, TaskResponse
 
 ReadTimestamp = Annotated[AwareDatetime, AfterValidator(to_utc)]
 
@@ -80,3 +81,9 @@ class ScheduleReadResult(ReadModel):
     def validate_timezone(self) -> "ScheduleReadResult":
         parse_timezone(self.timezone)
         return self
+
+
+class SchedulePeriodReadDay(ReadModel):
+    date: TaskDate
+    schedule: ScheduleReadResult | None
+    tasks: tuple[TaskResponse, ...]
