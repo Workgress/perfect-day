@@ -190,10 +190,14 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
                 await connection.execute(text("SELECT * FROM users WHERE id=:id"), {"id": user_id})
             ).one()
             before_profile = (
-                await connection.execute(
-                    text("SELECT * FROM user_profiles WHERE user_id=:id"), {"id": user_id}
+                (
+                    await connection.execute(
+                        text("SELECT * FROM user_profiles WHERE user_id=:id"), {"id": user_id}
+                    )
                 )
-            ).one()
+                .mappings()
+                .one()
+            )
             before_tasks = list(
                 await connection.execute(
                     text(
@@ -214,7 +218,7 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
         await asyncio.to_thread(command.upgrade, alembic_config, "head")
         async with engine.connect() as connection:
             assert (
-                await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0009"
+                await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0010"
             )
             assert await connection.run_sync(_diff) == []
             assert (
@@ -224,7 +228,13 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
                 await connection.execute(
                     text("SELECT * FROM user_profiles WHERE user_id=:id"), {"id": user_id}
                 )
-            ).one() == before_profile
+            ).mappings().one() == dict(before_profile) | {
+                "short_break_duration_min": 15,
+                "long_break_duration_min": 30,
+                "short_break_after_min": 90,
+                "long_break_after_min": 120,
+                "intensity_gap_min": 10,
+            }
             assert (
                 list(
                     await connection.execute(

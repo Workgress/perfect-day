@@ -134,6 +134,42 @@ async def test_new_user_has_null_profile_and_can_save_steps(profile_api: Profile
     assert (await profile_api.get("/biorhythms/now")).status_code == 409
 
 
+async def test_profile_settings_round_trip_and_validate_merged_state(
+    profile_api: ProfileAPI,
+) -> None:
+    first = await profile_api.patch(
+        {
+            "display_name": "  Мария  ",
+            "wake_time": "06:30:00",
+            "work_days": [5, 1, 3],
+            "lunch_start": "13:30:00",
+            "lunch_duration_min": 45,
+            "short_break_duration_min": 10,
+            "long_break_duration_min": 20,
+            "short_break_after_min": 75,
+            "long_break_after_min": 180,
+            "intensity_gap_min": 5,
+        }
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["display_name"] == "Мария"
+    assert first.json()["profile"]["work_days"] == [1, 3, 5]
+    assert first.json()["profile"]["wake_time"] == "06:30:00"
+    second = await profile_api.patch({"short_break_after_min": 150})
+    assert second.status_code == 200, second.text
+    assert second.json()["profile"]["long_break_after_min"] == 180
+    assert second.json()["profile"]["lunch_duration_min"] == 45
+    assert second.json()["profile"]["short_break_after_min"] == 150
+    assert profile_api.events[-1].changed_fields == frozenset({"short_break_after_min"})
+    assert (await profile_api.get("/me")).json() == second.json()
+    count = len(profile_api.events)
+    invalid = await profile_api.patch({"long_break_after_min": 120})
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["details"]["fields"][0]["field"] == "body.long_break_after_min"
+    assert (await profile_api.get("/me")).json() == second.json()
+    assert len(profile_api.events) == count
+
+
 @pytest.mark.parametrize("path", BIO_PATHS)
 async def test_biorhythms_require_completed_onboarding(profile_api: ProfileAPI, path: str) -> None:
     response = await profile_api.get(path)

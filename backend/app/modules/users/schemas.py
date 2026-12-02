@@ -30,6 +30,17 @@ def _local_time(value: Any) -> time:
 
 LocalTime = Annotated[time, BeforeValidator(_local_time)]
 Weekday = Annotated[StrictInt, Field(ge=1, le=7)]
+BreakDuration = Annotated[StrictInt, Field(ge=1, le=120)]
+BreakAfter = Annotated[StrictInt, Field(ge=5, le=480)]
+IntensityGap = Annotated[StrictInt, Field(ge=0, le=60)]
+LunchDuration = Annotated[StrictInt, Field(ge=0, le=180)]
+DisplayName = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+def _unique_work_days(value: list[int]) -> list[int]:
+    if len(value) != len(set(value)):
+        raise ValueError("Рабочие дни не должны повторяться")
+    return sorted(value)
 
 
 def _birth_date(value: Any) -> date:
@@ -50,7 +61,7 @@ class ProfileFields(BaseModel):
 
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
-    display_name: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+    display_name: DisplayName | None = None
     birth_date: BirthDate | None = None
     birth_time: LocalTime | None = time(12)
     birth_time_known: StrictBool = False
@@ -60,10 +71,15 @@ class ProfileFields(BaseModel):
     wake_time: LocalTime = time(7)
     sleep_time: LocalTime = time(23)
     lunch_start: LocalTime = time(12)
-    lunch_duration_min: Annotated[StrictInt, Field(ge=0, le=180)] = 60
+    lunch_duration_min: LunchDuration = 60
     work_start: LocalTime = time(8)
     work_end: LocalTime = time(18)
     work_days: list[Weekday] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
+    short_break_duration_min: BreakDuration = 15
+    long_break_duration_min: BreakDuration = 30
+    short_break_after_min: BreakAfter = 90
+    long_break_after_min: BreakAfter = 120
+    intensity_gap_min: IntensityGap = 10
 
     @field_validator("display_name", mode="before")
     @classmethod
@@ -80,9 +96,7 @@ class ProfileFields(BaseModel):
     @field_validator("work_days")
     @classmethod
     def unique_work_days(cls, value: list[int]) -> list[int]:
-        if len(value) != len(set(value)):
-            raise ValueError("Рабочие дни не должны повторяться")
-        return value
+        return _unique_work_days(value)
 
 
 def _minute_time(value: Any) -> time:
@@ -98,10 +112,9 @@ MinuteTime = Annotated[time, BeforeValidator(_minute_time)]
 
 
 class ProfilePatch(BaseModel):
-    """Public v1 PATCH; internal calculation fields never come from clients."""
-
     model_config = ConfigDict(extra="forbid")
 
+    display_name: DisplayName | None = None
     birth_date: BirthDate | None = None
     birth_time: MinuteTime | None = None
     timezone: str = "UTC"
@@ -109,6 +122,25 @@ class ProfilePatch(BaseModel):
     work_start: MinuteTime = time(8)
     work_end: MinuteTime = time(18)
     sleep_time: MinuteTime = time(23)
+    wake_time: MinuteTime = time(7)
+    work_days: list[Weekday] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
+    lunch_start: MinuteTime = time(12)
+    lunch_duration_min: LunchDuration = 60
+    short_break_duration_min: BreakDuration = 15
+    long_break_duration_min: BreakDuration = 30
+    short_break_after_min: BreakAfter = 90
+    long_break_after_min: BreakAfter = 120
+    intensity_gap_min: IntensityGap = 10
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def trim_name(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("work_days")
+    @classmethod
+    def unique_work_days(cls, value: list[int]) -> list[int]:
+        return _unique_work_days(value)
 
     @field_validator("timezone")
     @classmethod
@@ -132,8 +164,6 @@ class ProfileState(ProfileFields):
 
 
 class ProfileResponse(BaseModel):
-    """Public profile fragment from docs/api/contract.md."""
-
     model_config = ConfigDict(extra="forbid")
 
     birth_date: BirthDate | None
@@ -143,6 +173,15 @@ class ProfileResponse(BaseModel):
     work_start: MinuteTime
     work_end: MinuteTime
     sleep_time: MinuteTime
+    wake_time: MinuteTime = time(7)
+    work_days: list[Weekday] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
+    lunch_start: MinuteTime = time(12)
+    lunch_duration_min: LunchDuration = 60
+    short_break_duration_min: BreakDuration = 15
+    long_break_duration_min: BreakDuration = 30
+    short_break_after_min: BreakAfter = 90
+    long_break_after_min: BreakAfter = 120
+    intensity_gap_min: IntensityGap = 10
 
 
 class OnboardingProgress(BaseModel):

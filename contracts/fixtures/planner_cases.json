@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "algorithm_version": "planner-1.1.0",
+  "algorithm_version": "planner-1.2.0",
   "interface": "Internal immutable snapshots; not task CRUD JSON. HTTP preview uses original task_index and local clocks.",
   "comparison": {
     "float_absolute_tolerance": 1e-12,
@@ -8,9 +8,11 @@
     "float_rounding_for_export_only": 12
   },
   "rules": {
-    "algorithm_version": "planner-1.1.0",
+    "algorithm_version": "planner-1.2.0",
     "biorhythm_version": "1.0.0",
     "time": {
+      "availability": "configured work days intersected with awake time; shared with calendar",
+      "dst_boundaries": "fold: earliest start/latest end; gap: shift forward by offset",
       "birth_scale": "UTC; unknown birth time is 12:00 UTC",
       "intervals": "half-open UTC",
       "local_day": "IANA zone; DST may give 23/25 hours",
@@ -168,6 +170,7 @@
       "short_break_minutes": 15,
       "long_break_minutes": 30,
       "break_rule": "maximum applicable break, not sum; lunch/rest can fulfill it",
+      "break_settings": "profile values override the listed defaults in every calculation",
       "deadline": "inclusive local calendar date -> exclusive next local midnight"
     },
     "load": {
@@ -228,7 +231,17 @@
         "timezone": "UTC",
         "work_start": "08:00:00",
         "work_end": "18:00:00",
-        "sleep_time": "23:00:00"
+        "sleep_time": "23:00:00",
+        "wake_time": "07:00:00",
+        "work_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
       },
       "request": {
         "planned_date": "2026-11-14",
@@ -275,7 +288,17 @@
         "timezone": "UTC",
         "work_start": "08:00:00",
         "work_end": "18:00:00",
-        "sleep_time": "23:00:00"
+        "sleep_time": "23:00:00",
+        "wake_time": "07:00:00",
+        "work_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
       },
       "request": {
         "planned_date": "2026-11-14",
@@ -318,7 +341,17 @@
         "timezone": "Asia/Yekaterinburg",
         "work_start": "08:00:00",
         "work_end": "18:00:00",
-        "sleep_time": "23:00:00"
+        "sleep_time": "23:00:00",
+        "wake_time": "07:00:00",
+        "work_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
       },
       "request": {
         "planned_date": "2026-11-14",
@@ -365,7 +398,17 @@
         "timezone": "Europe/Berlin",
         "work_start": "00:00:00",
         "work_end": "05:00:00",
-        "sleep_time": "23:00:00"
+        "sleep_time": "23:00:00",
+        "wake_time": "00:00:00",
+        "work_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
       },
       "request": {
         "planned_date": "2026-03-29",
@@ -419,7 +462,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -508,7 +557,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -687,7 +736,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -776,7 +831,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -955,7 +1010,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -1044,7 +1105,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -1223,7 +1284,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -1312,7 +1379,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -1491,7 +1558,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -1580,7 +1653,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "Asia/Yekaterinburg",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -1766,7 +1839,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -1855,7 +1934,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "Europe/Berlin",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -2034,7 +2113,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -2123,7 +2208,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "America/New_York",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -2304,7 +2389,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -2339,7 +2430,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -2451,7 +2542,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -2486,7 +2583,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -2591,7 +2688,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -2626,7 +2729,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -2746,7 +2849,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -2781,7 +2890,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -2901,7 +3010,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -2936,7 +3051,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -3064,7 +3179,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -3099,7 +3220,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -3210,7 +3331,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -3263,7 +3390,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -3386,7 +3513,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -3421,7 +3554,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -3519,7 +3652,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -3554,7 +3693,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -3663,7 +3802,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -3698,7 +3843,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -3795,7 +3940,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -3848,7 +3999,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -3986,7 +4137,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -4039,7 +4196,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -4177,7 +4334,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -4230,7 +4393,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -4368,7 +4531,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -4421,7 +4590,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -4559,7 +4728,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -4594,7 +4769,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -4675,7 +4850,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -4710,7 +4891,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -4797,7 +4978,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -4850,7 +5037,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -4986,7 +5173,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -5002,7 +5195,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -5074,7 +5267,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T10:00:00Z",
@@ -5247,7 +5446,7 @@
         "plan": {
           "day": "2026-11-14",
           "timezone": "UTC",
-          "algorithm_version": "planner-1.1.0",
+          "algorithm_version": "planner-1.2.0",
           "slots": [
             {
               "kind": "task",
@@ -5470,7 +5669,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T10:00:00Z",
@@ -5523,7 +5728,7 @@
         "plan": {
           "day": "2026-11-14",
           "timezone": "UTC",
-          "algorithm_version": "planner-1.1.0",
+          "algorithm_version": "planner-1.2.0",
           "slots": [
             {
               "kind": "lunch",
@@ -5668,7 +5873,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T10:00:00Z",
@@ -5739,7 +5950,7 @@
         "plan": {
           "day": "2026-11-14",
           "timezone": "UTC",
-          "algorithm_version": "planner-1.1.0",
+          "algorithm_version": "planner-1.2.0",
           "slots": [
             {
               "kind": "task",
@@ -5887,7 +6098,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T10:00:00Z",
@@ -5921,7 +6138,7 @@
         "plan": {
           "day": "2026-11-14",
           "timezone": "UTC",
-          "algorithm_version": "planner-1.1.0",
+          "algorithm_version": "planner-1.2.0",
           "slots": [
             {
               "kind": "lunch",
@@ -6021,7 +6238,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -6062,7 +6285,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -6167,7 +6390,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -6208,7 +6437,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -6316,7 +6545,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T11:00:00Z",
@@ -6369,7 +6604,7 @@
         "plan": {
           "day": "2026-11-14",
           "timezone": "UTC",
-          "algorithm_version": "planner-1.1.0",
+          "algorithm_version": "planner-1.2.0",
           "slots": [
             {
               "kind": "lunch",
@@ -6516,7 +6751,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -6557,7 +6798,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "lunch",
@@ -6636,7 +6877,7 @@
           {
             "day": "2026-11-15",
             "timezone": "UTC",
-            "algorithm_version": "planner-1.1.0",
+            "algorithm_version": "planner-1.2.0",
             "slots": [
               {
                 "kind": "task",
@@ -6729,7 +6970,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T07:00:00Z",
@@ -6770,7 +7017,7 @@
       "expected": {
         "day": "2026-11-14",
         "timezone": "UTC",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -6885,7 +7132,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "07:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-11-14",
           "now": "2026-11-14T20:00:00Z",
@@ -6927,7 +7180,7 @@
         "plan": {
           "day": "2026-11-14",
           "timezone": "UTC",
-          "algorithm_version": "planner-1.1.0",
+          "algorithm_version": "planner-1.2.0",
           "slots": [],
           "unscheduled": [
             {
@@ -7034,7 +7287,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "00:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-03-29",
           "now": "2026-03-28T00:00:00Z",
@@ -7105,7 +7364,7 @@
       "expected": {
         "day": "2026-03-29",
         "timezone": "Europe/Berlin",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -7219,7 +7478,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "00:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-03-29",
           "now": "2026-03-28T00:00:00Z",
@@ -7254,7 +7519,7 @@
       "expected": {
         "day": "2026-03-29",
         "timezone": "Europe/Berlin",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",
@@ -7328,7 +7593,13 @@
               5,
               6,
               7
-            ]
+            ],
+            "wake_time": "00:00:00",
+            "short_break_duration_min": 15,
+            "long_break_duration_min": 30,
+            "short_break_after_min": 90,
+            "long_break_after_min": 120,
+            "intensity_gap_min": 10
           },
           "day": "2026-10-25",
           "now": "2026-10-24T00:00:00Z",
@@ -7399,7 +7670,7 @@
       "expected": {
         "day": "2026-10-25",
         "timezone": "Europe/Berlin",
-        "algorithm_version": "planner-1.1.0",
+        "algorithm_version": "planner-1.2.0",
         "slots": [
           {
             "kind": "task",

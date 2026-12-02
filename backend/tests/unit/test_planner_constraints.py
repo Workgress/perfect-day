@@ -26,7 +26,6 @@ from app.modules.planner.contracts import (
     TaskRef,
 )
 from app.modules.planner.energy import score_interval
-from app.modules.planner.engine import PlannerTimeError
 
 DAY = date(2026, 11, 14)
 
@@ -46,7 +45,16 @@ def task(index: int = 0, duration: int = 60, kind: TaskKind = "routine", **field
 def context(
     *tasks: PlanTask, now: datetime | None = None, fixed: tuple[PlanSlot, ...] = ()
 ) -> PlanContext:
-    profile = PlanProfile(at(0) - timedelta(days=1000), "UTC", "dove", time(8), time(18), time(23))
+    profile = PlanProfile(
+        at(0) - timedelta(days=1000),
+        "UTC",
+        "dove",
+        time(8),
+        time(18),
+        time(23),
+        work_days=(1, 2, 3, 4, 5, 6, 7),
+        wake_time=time.min,
+    )
     return PlanContext(profile, DAY, now or at(0), tasks, "replan", fixed)
 
 
@@ -435,8 +443,8 @@ def test_lunch_duration_and_capacity_use_elapsed_minutes_across_dst(
     assert day.capacity_min == window_minutes - 60
 
 
-@pytest.mark.parametrize("day", [date(2026, 3, 29), date(2026, 10, 25)])
-def test_lunch_start_does_not_guess_missing_or_repeated_time(day: date) -> None:
+@pytest.mark.parametrize("day,minutes", [(date(2026, 3, 29), 30), (date(2026, 10, 25), 60)])
+def test_lunch_uses_shared_calendar_dst_policy(day: date, minutes: int) -> None:
     ctx = context()
     profile = replace(
         ctx.profile,
@@ -445,9 +453,11 @@ def test_lunch_start_does_not_guess_missing_or_repeated_time(day: date) -> None:
         work_end=time(4),
         lunch_start=time(2, 30),
     )
-    with pytest.raises(PlannerTimeError) as error:
-        prepare_day(replace(ctx, day=day, now=datetime(1900, 1, 1, tzinfo=UTC), profile=profile))
-    assert error.value.field == "lunch_start"
+    prepared = prepare_day(
+        replace(ctx, day=day, now=datetime(1900, 1, 1, tzinfo=UTC), profile=profile)
+    )
+    lunch = next(slot for slot in prepared.reserved_slots if slot.kind == "lunch")
+    assert lunch.interval.end - lunch.interval.start == timedelta(minutes=minutes)
 
 
 def test_stages_one_to_four_rank_only_feasible_exact_duration_candidates() -> None:

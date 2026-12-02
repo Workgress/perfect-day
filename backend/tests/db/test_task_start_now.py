@@ -108,6 +108,7 @@ async def test_start_creates_first_plan_using_local_date_even_when_utc_date_diff
     profile = await session.get(UserProfile, user.id)
     profile.timezone = "Asia/Yekaterinburg"
     profile.work_start = time(0)
+    profile.wake_time = time(0)
     tomorrow = DAY + timedelta(days=1)
     task = await make_task(session, user, planned_date=tomorrow, type="routine", duration_min=30)
     owner, task_id, version = user.id, task.id, task.version

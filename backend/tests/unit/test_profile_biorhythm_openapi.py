@@ -30,6 +30,16 @@ def test_private_routes_publish_security_models_and_shared_errors() -> None:
         "work_start",
         "work_end",
         "sleep_time",
+        "display_name",
+        "wake_time",
+        "work_days",
+        "lunch_start",
+        "lunch_duration_min",
+        "short_break_duration_min",
+        "long_break_duration_min",
+        "short_break_after_min",
+        "long_break_after_min",
+        "intensity_gap_min",
     }
     assert patch["additionalProperties"] is False
     assert "required" not in patch
