@@ -77,8 +77,41 @@ async def test_google_checks_signed_identity(signing_key: rsa.RSAPrivateKey) -> 
         subject = await OAuthClient("google", "client-id", "secret", "https://api/cb").identity(
             "code", "verifier", "nonce", http
         )
-    assert subject == "google-subject"
+    assert subject.subject == "google-subject"
     assert len(seen) == 2
+
+
+@pytest.mark.parametrize(
+    ("email", "verified", "hosted", "expected"),
+    [
+        ("User@GMAIL.COM", True, None, True),
+        ("user@gmail.com", False, None, False),
+        ("user@gmail.com", "true", None, False),
+        ("user@company.example", True, "company.example", True),
+        ("user@company.example", True, None, False),
+        ("user@company.example", True, "", False),
+        ("invalid-address", True, "company.example", False),
+        (None, True, "company.example", False),
+    ],
+)
+async def test_google_email_trust_and_normalization(
+    signing_key: rsa.RSAPrivateKey, email: object, verified: object, hosted: object, expected: bool
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = google_token(signing_key, email=email, email_verified=verified, hd=hosted)
+        return httpx.Response(
+            200, json={"id_token": token} if request.url.path == "/token" else jwks(signing_key)
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        identity = await OAuthClient("google", "client-id", "secret", "https://api/cb").identity(
+            "code", "verifier", "nonce", http
+        )
+    assert identity.email_verified == expected
+    if isinstance(email, str) and "@" in email:
+        assert identity.email == email.lower()
+    else:
+        assert identity.email is None
 
 
 @pytest.mark.parametrize(
@@ -150,7 +183,9 @@ async def test_yandex_fetches_identity_with_token_in_header() -> None:
         subject = await OAuthClient("yandex", "client-id", "secret", "https://api/cb").identity(
             "code", "verifier", "nonce", http
         )
-    assert subject == "stable-id"
+    assert subject.subject == "stable-id"
+    assert subject.email == "changed@example.com"
+    assert not subject.email_verified
 
 
 @pytest.mark.parametrize("status", [302, 400, 401, 429, 500])

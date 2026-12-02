@@ -39,13 +39,17 @@ async def setup_identity(api: AuthAPI, provider: str, *, linked: bool = True) ->
         async with api.app.state.sessionmaker() as session, session.begin():
             session.add(ExternalIdentity(user_id=user_id, provider=provider, subject=subject))
     api.client.cookies.clear()
+    configure_provider(api, provider)
+    return str(user_id), subject
+
+
+def configure_provider(api: AuthAPI, provider: str) -> None:
     for name, value in (
         ("client_id", "client-id"),
         ("client_secret", SecretStr("secret")),
         ("redirect_uri", f"http://test/api/v1/auth/oauth/{provider}/callback"),
     ):
         setattr(api.settings, f"{provider}_oauth_{name}", value)
-    return str(user_id), subject
 
 
 async def begin(api: AuthAPI, provider: str) -> tuple[str, str, str]:
@@ -62,7 +66,11 @@ async def begin(api: AuthAPI, provider: str) -> tuple[str, str, str]:
 
 
 def mock_provider(
-    api: AuthAPI, subject: str, nonce: str, signing_key: rsa.RSAPrivateKey
+    api: AuthAPI,
+    subject: str,
+    nonce: str,
+    signing_key: rsa.RSAPrivateKey,
+    provider_data: dict[str, object] | None = None,
 ) -> list[httpx.Request]:
     requests = []
 
@@ -72,13 +80,25 @@ def mock_provider(
             return httpx.Response(
                 200,
                 json={
-                    "id_token": google_token(signing_key, sub=subject, nonce=nonce),
+                    "id_token": google_token(
+                        signing_key,
+                        **{
+                            "sub": subject,
+                            "nonce": nonce,
+                            "email": api.email,
+                            "email_verified": True,
+                            "hd": "auth-tests.example.com",
+                            **(provider_data or {}),
+                        },
+                    ),
                     "access_token": "provider-access",
                 },
             )
         if request.url.path == "/oauth2/v3/certs":
             return httpx.Response(200, json=jwks(signing_key))
-        return httpx.Response(200, json={"id": subject, "default_email": api.email})
+        return httpx.Response(
+            200, json={"id": subject, "default_email": api.email, **(provider_data or {})}
+        )
 
     async def dependency():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -157,7 +177,7 @@ async def test_matching_email_does_not_link_or_create_account(
         f"/api/v1/auth/oauth/{provider}/complete", json={"code": code}
     )
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "OAUTH_ACCOUNT_NOT_LINKED"
+    assert response.json()["error"]["code"] == "EMAIL_ALREADY_EXISTS"
     async with auth_api.engine.connect() as connection:
         assert await connection.scalar(select(func.count()).select_from(User)) == 1
         assert await connection.scalar(select(func.count()).select_from(ExternalIdentity)) == 0

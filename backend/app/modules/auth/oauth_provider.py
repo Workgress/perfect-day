@@ -9,11 +9,26 @@ from urllib.parse import urlencode
 
 import httpx
 import jwt
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, ValidationError
 
 from app.core.config import Settings
 from app.core.errors import AppError
 
 type OAuthProvider = Literal["google", "yandex"]
+
+
+class OAuthIdentity(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    subject: str = Field(min_length=1, max_length=255)
+    email: str | None = Field(default=None, repr=False)
+    email_verified: bool = False
+
+
+def provider_email(value: object) -> str | None:
+    try:
+        return str(TypeAdapter(EmailStr).validate_python(value)).lower()
+    except ValidationError:
+        return None
 
 
 def oauth_error(code: str = "OAUTH_PROVIDER_ERROR") -> AppError:
@@ -56,7 +71,7 @@ class OAuthClient:
 
     async def identity(
         self, code: str, verifier: str, nonce: str, client: httpx.AsyncClient
-    ) -> str:
+    ) -> OAuthIdentity:
         endpoint = (
             "https://oauth2.googleapis.com/token"
             if self.provider == "google"
@@ -77,7 +92,7 @@ class OAuthClient:
                 },
             )
             if self.provider == "google":
-                return await self._google_subject(token, nonce, client)
+                return await self._google_identity(token, nonce, client)
             access = token.get("access_token")
             if not isinstance(access, str) or not access or "\r" in access or "\n" in access:
                 raise oauth_error()
@@ -88,7 +103,10 @@ class OAuthClient:
                 params={"format": "json"},
                 headers={"Authorization": f"OAuth {access}"},
             )
-            return self._subject(info.get("id"))
+            return OAuthIdentity(
+                subject=self._subject(info.get("id")),
+                email=provider_email(info.get("default_email")),
+            )
         except httpx.HTTPError:
             raise AppError(
                 503, "OAUTH_PROVIDER_UNAVAILABLE", "Провайдер временно недоступен"
@@ -110,9 +128,9 @@ class OAuthClient:
             raise oauth_error()
         return body
 
-    async def _google_subject(
+    async def _google_identity(
         self, token: dict[str, Any], nonce: str, client: httpx.AsyncClient
-    ) -> str:
+    ) -> OAuthIdentity:
         encoded = token.get("id_token")
         if not isinstance(encoded, str):
             raise oauth_error()
@@ -145,7 +163,16 @@ class OAuthClient:
             "azp"
         ) != self.client_id:
             raise oauth_error()
-        return self._subject(claims["sub"])
+        email = provider_email(claims.get("email"))
+        hosted = isinstance(claims.get("hd"), str) and bool(claims["hd"])
+        verified = (
+            email is not None
+            and claims.get("email_verified") is True
+            and (email.endswith("@gmail.com") or hosted)
+        )
+        return OAuthIdentity(
+            subject=self._subject(claims["sub"]), email=email, email_verified=verified
+        )
 
     @staticmethod
     def _subject(value: object) -> str:

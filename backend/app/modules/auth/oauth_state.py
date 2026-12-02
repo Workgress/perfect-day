@@ -9,7 +9,7 @@ from redis.exceptions import RedisError
 from app.core.errors import AppError
 from app.core.rate_limit import unavailable
 from app.core.security import generate_token, hash_token
-from app.modules.auth.oauth_provider import OAuthProvider
+from app.modules.auth.oauth_provider import OAuthIdentity, OAuthProvider
 
 STATE_TTL = 600
 COMPLETION_TTL = 90
@@ -89,8 +89,19 @@ class OAuthStateStore:
         except ValidationError:
             raise self.invalid() from None
 
-    async def complete_code(self, provider: OAuthProvider, binding: str, subject: str) -> str:
-        return await self._save(provider, "complete", binding, subject, COMPLETION_TTL)
+    async def complete_code(
+        self, provider: OAuthProvider, binding: str, identity: OAuthIdentity
+    ) -> str:
+        return await self._save(
+            provider, "complete", binding, identity.model_dump_json(), COMPLETION_TTL
+        )
 
-    async def consume_code(self, provider: OAuthProvider, code: str, binding: str | None) -> str:
-        return await self._consume(provider, "complete", code, binding)
+    async def consume_code(
+        self, provider: OAuthProvider, code: str, binding: str | None
+    ) -> OAuthIdentity:
+        payload = await self._consume(provider, "complete", code, binding)
+        try:
+            return OAuthIdentity.model_validate_json(payload)
+        except ValidationError:
+            # A ticket from an older deployment cannot authorize registration.
+            raise self.invalid() from None

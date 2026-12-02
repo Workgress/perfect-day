@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from secrets import compare_digest
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,7 @@ from app.core.security import (
 )
 from app.modules.auth.delivery import VerificationPublisher, VerificationPublishError
 from app.modules.auth.models import AuthSession, EmailTokenPurpose
+from app.modules.auth.oauth_provider import OAuthIdentity
 from app.modules.auth.repository import AuthRepository
 
 
@@ -29,6 +31,13 @@ class IssuedSession:
     refresh_token: str = field(repr=False)
     expires_at: datetime
     expires_in: int
+
+
+@dataclass(frozen=True)
+class PendingOAuthVerification:
+    """The account exists, but no session may be issued before email confirmation."""
+
+    expires_at: datetime
 
 
 class AuthService:
@@ -100,6 +109,10 @@ class AuthService:
             user = await self.repository.lock_user_by_email(email)
             if user is None or not user.is_active or user.deleted_at or user.is_email_verified:
                 return
+            if user.oauth_verification_binding_hash is not None:
+                # Restart OAuth to resend with a fresh browser binding. A public email-only
+                # request must not remove the binding or authorize a different browser.
+                return
             now = datetime.now(UTC)
             expires_at = now + timedelta(hours=self.settings.email_verification_ttl_hours)
             token = generate_token()
@@ -112,6 +125,7 @@ class AuthService:
         token: str,
         ip: str | None,
         user_agent: str | None,
+        oauth_binding: str | None = None,
     ) -> IssuedSession:
         if self.settings.jwt_secret is None:
             raise unavailable()
@@ -131,8 +145,21 @@ class AuthService:
                 or email_token.expires_at <= now
             ):
                 raise AppError(400, "INVALID_EMAIL_TOKEN", "Ссылка недействительна или устарела")
+            if user.oauth_verification_binding_hash is not None and (
+                not oauth_binding
+                or len(oauth_binding) > 256
+                or not compare_digest(
+                    user.oauth_verification_binding_hash, hash_token(oauth_binding)
+                )
+            ):
+                raise AppError(
+                    400,
+                    "OAUTH_VERIFICATION_BROWSER_REQUIRED",
+                    "Откройте подтверждение в браузере, где начали вход через провайдера",
+                )
             await self.repository.invalidate_email_tokens(user.id, now)
             user.is_email_verified = True
+            user.oauth_verification_binding_hash = None
             issued = await self._issue_session(user.id, now, ip, user_agent)
         return issued
 
@@ -162,26 +189,54 @@ class AuthService:
         return issued
 
     async def oauth_login(
-        self, provider: str, subject: str, ip: str | None, user_agent: str | None
-    ) -> IssuedSession:
-        """Only a server-verified, previously linked provider identity can sign in."""
+        self,
+        provider: str,
+        identity: OAuthIdentity,
+        ip: str | None,
+        user_agent: str | None,
+        verification_binding: str,
+    ) -> IssuedSession | PendingOAuthVerification:
+        """Sign in by stable identity, or atomically create an account on first login."""
         if self.settings.jwt_secret is None:
             raise unavailable()
         async with self.session.begin():
-            user_id = await self.repository.external_identity_owner(provider, subject)
+            await self.repository.lock_external_identity(provider, identity.subject)
+            user_id = await self.repository.external_identity_owner(provider, identity.subject)
+            created = user_id is None
             if user_id is None:
-                raise AppError(
-                    409, "OAUTH_ACCOUNT_NOT_LINKED", "Аккаунт провайдера ещё не привязан"
-                )
-            user = await self.repository.lock_user(user_id)
+                if identity.email is None:
+                    raise AppError(
+                        400, "OAUTH_EMAIL_REQUIRED", "Разрешите провайдеру передать email"
+                    )
+                user = await self.repository.create_user(identity.email, None)
+                if user is None:
+                    raise AppError(
+                        409,
+                        "EMAIL_ALREADY_EXISTS",
+                        "Аккаунт с этой почтой уже существует. "
+                        "Войдите в него для привязки провайдера",
+                    )
+                user.is_email_verified = identity.email_verified
+                await self.repository.add_external_identity(user.id, provider, identity.subject)
+            else:
+                user = await self.repository.lock_user(user_id)
             if user is None or not user.is_active or user.deleted_at is not None:
                 raise authentication_required()
             if not user.is_email_verified:
-                raise AppError(403, "EMAIL_NOT_VERIFIED", "Подтвердите email")
-            if await self.repository.external_identity_owner(provider, subject) != user_id:
-                raise authentication_required()
-            issued = await self._issue_session(user_id, datetime.now(UTC), ip, user_agent)
-        return issued
+                if not created and user.oauth_verification_binding_hash is None:
+                    raise AppError(403, "EMAIL_NOT_VERIFIED", "Подтвердите email")
+                lease = await self.limiter.start_verification_cooldown(user.email, initial=created)
+                now = datetime.now(UTC)
+                expires_at = now + timedelta(hours=self.settings.email_verification_ttl_hours)
+                token = generate_token()
+                user.oauth_verification_binding_hash = hash_token(verification_binding)
+                await self.repository.invalidate_email_tokens(user.id, now)
+                await self.repository.add_email_token(user.id, hash_token(token), now, expires_at)
+                email = user.email
+            else:
+                return await self._issue_session(user.id, datetime.now(UTC), ip, user_agent)
+        await self._publish(email, token, expires_at, lease)
+        return PendingOAuthVerification(expires_at)
 
     async def refresh(
         self,

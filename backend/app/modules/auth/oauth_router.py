@@ -3,7 +3,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from redis.asyncio import Redis
 
@@ -14,12 +14,12 @@ from app.core.private_api import PrivateAPIRoute
 from app.core.rate_limit import AuthRateLimiter
 from app.core.redis import get_redis
 from app.core.security import generate_token
-from app.modules.auth.cookies import set_refresh_cookie
+from app.modules.auth.cookies import set_oauth_verification_cookie, set_refresh_cookie
 from app.modules.auth.dependencies import client_ip, get_auth_limiter, get_auth_service
 from app.modules.auth.oauth_provider import OAuthClient, OAuthProvider
 from app.modules.auth.oauth_state import STATE_TTL, OAuthStateStore
-from app.modules.auth.schemas import TokenResponse
-from app.modules.auth.service import AuthService
+from app.modules.auth.schemas import MessageResponse, TokenResponse
+from app.modules.auth.service import AuthService, PendingOAuthVerification
 
 router = APIRouter(prefix="/auth/oauth", tags=["auth"], route_class=PrivateAPIRoute)
 
@@ -111,8 +111,8 @@ async def callback(
         raise AppError(400, "OAUTH_ACCESS_DENIED", "Вход через провайдера отменён")
     if code is None or binding is None:
         raise store.invalid()
-    subject = await client.identity(code, operation.verifier, operation.nonce, http)
-    completion = await store.complete_code(provider, binding, subject)
+    identity = await client.identity(code, operation.verifier, operation.nonce, http)
+    completion = await store.complete_code(provider, binding, identity)
     return RedirectResponse(
         f"{str(settings.frontend_url).rstrip('/')}/login/oauth/callback#code={completion}"
         f"&provider={provider}",
@@ -125,7 +125,8 @@ async def callback(
     "/{provider}/complete",
     response_model=TokenResponse,
     dependencies=[Depends(require_trusted_origin), Depends(limit_oauth)],
-    summary="Завершить вход и выдать сессию для привязанного аккаунта",
+    summary="Завершить вход или создать аккаунт через провайдера",
+    responses={202: {"model": MessageResponse, "description": "Требуется подтверждение email"}},
 )
 async def complete(
     provider: OAuthProvider,
@@ -135,13 +136,32 @@ async def complete(
     settings: Annotated[Settings, Depends(get_settings)],
     store: Annotated[OAuthStateStore, Depends(get_oauth_store)],
     service: Annotated[AuthService, Depends(get_auth_service)],
-) -> TokenResponse:
-    subject = await store.consume_code(
+) -> TokenResponse | Response:
+    identity = await store.consume_code(
         provider, body.code.get_secret_value(), request.cookies.get(cookie_name(provider))
     )
+    verification_binding = generate_token()
     issued = await service.oauth_login(
-        provider, subject, client_ip(request), request.headers.get("user-agent")
+        provider,
+        identity,
+        client_ip(request),
+        request.headers.get("user-agent"),
+        verification_binding,
     )
+    if isinstance(issued, PendingOAuthVerification):
+        pending = JSONResponse(
+            status_code=202,
+            content=MessageResponse(message="Подтвердите email по ссылке из письма").model_dump(),
+        )
+        set_oauth_verification_cookie(pending, verification_binding, issued.expires_at, settings)
+        pending.delete_cookie(
+            cookie_name(provider),
+            path=f"{settings.api_prefix}/auth/oauth",
+            httponly=True,
+            secure=settings.secure_refresh_cookie,
+            samesite="lax",
+        )
+        return pending
     set_refresh_cookie(response, issued.refresh_token, issued.expires_at, settings)
     response.delete_cookie(
         cookie_name(provider),

@@ -64,6 +64,30 @@ async def test_migrations_match_models(engine: AsyncEngine) -> None:
     assert diff == []
 
 
+async def test_passwordless_migration_refuses_lossy_downgrade(
+    engine: AsyncEngine, alembic_config: Config
+) -> None:
+    user_id = uuid4()
+    async with engine.begin() as connection:
+        await connection.execute(
+            User.__table__.insert().values(
+                id=user_id,
+                email=f"passwordless-{user_id}@example.ru",
+                password_hash=None,
+                is_email_verified=True,
+            )
+        )
+    try:
+        with pytest.raises(RuntimeError, match="passwordless users"):
+            await asyncio.to_thread(command.downgrade, alembic_config, "0010_oauth_identities")
+        async with engine.connect() as connection:
+            assert await connection.scalar(select(User.id).where(User.id == user_id)) == user_id
+            assert await connection.run_sync(_diff) == []
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
 async def test_auth_migration_round_trip_preserves_existing_users(
     engine: AsyncEngine,
     alembic_config: Config,
@@ -188,7 +212,13 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
                 await connection.execute(text("UPDATE alembic_version SET version_num='0006'"))
                 expected_deadline = precise_deadline
             before_user = (
-                await connection.execute(text("SELECT * FROM users WHERE id=:id"), {"id": user_id})
+                await connection.execute(
+                    text(
+                        "SELECT id, email, password_hash, is_email_verified, is_active, "
+                        "deleted_at, created_at, updated_at FROM users WHERE id=:id"
+                    ),
+                    {"id": user_id},
+                )
             ).one()
             before_profile = (
                 await connection.execute(
@@ -216,11 +246,17 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
         async with engine.connect() as connection:
             assert (
                 await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0010_oauth_identities"
+                == "0011_oauth_registration"
             )
             assert await connection.run_sync(_diff) == []
             assert (
-                await connection.execute(text("SELECT * FROM users WHERE id=:id"), {"id": user_id})
+                await connection.execute(
+                    text(
+                        "SELECT id, email, password_hash, is_email_verified, is_active, "
+                        "deleted_at, created_at, updated_at FROM users WHERE id=:id"
+                    ),
+                    {"id": user_id},
+                )
             ).one() == before_user
             assert (
                 await connection.execute(

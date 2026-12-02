@@ -9,7 +9,13 @@ from app.core.config import Settings, get_settings
 from app.core.csrf import require_trusted_origin
 from app.core.errors import AppError, ErrorResponse
 from app.core.security import AuthContext, get_auth_context
-from app.modules.auth.cookies import REFRESH_COOKIE_NAME, clear_refresh_cookie, set_refresh_cookie
+from app.modules.auth.cookies import (
+    OAUTH_VERIFICATION_COOKIE_NAME,
+    REFRESH_COOKIE_NAME,
+    clear_oauth_verification_cookie,
+    clear_refresh_cookie,
+    set_refresh_cookie,
+)
 from app.modules.auth.dependencies import (
     client_ip,
     get_auth_service,
@@ -115,9 +121,14 @@ async def verify_email(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> TokenResponse:
     issued = await service.verify_email(
-        body.token.get_secret_value(), client_ip(request), request.headers.get("user-agent")
+        body.token.get_secret_value(),
+        client_ip(request),
+        request.headers.get("user-agent"),
+        request.cookies.get(OAUTH_VERIFICATION_COOKIE_NAME),
     )
     set_refresh_cookie(response, issued.refresh_token, issued.expires_at, settings)
+    if OAUTH_VERIFICATION_COOKIE_NAME in request.cookies:
+        clear_oauth_verification_cookie(response, settings)
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
 
 
