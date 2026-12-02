@@ -97,6 +97,63 @@ class ScheduleRepository:
         )
         return {day: version for day, version in rows}
 
+    async def read_results(
+        self, user_id: UUID, rows: tuple[Schedule, ...]
+    ) -> dict[UUID, PlanResult]:
+        references: dict[UUID, tuple[UUID, ...]] = {}
+        try:
+            for row in rows:
+                if row.user_id != user_id:
+                    raise ValueError("Schedule owner mismatch")
+                values = row.summary.get("future_schedule_ids", [])
+                if not isinstance(values, list):
+                    raise ValueError("Invalid future schedule references")
+                ids = tuple(UUID(value) for value in values)
+                if len(ids) != len(set(ids)) or row.id in ids:
+                    raise ValueError("Invalid future schedule references")
+                references[row.id] = ids
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise AppError(
+                409, "SCHEDULE_RESULT_INCOMPLETE", "Сохранённый результат расписания неполон"
+            ) from exc
+        by_id = {row.id: row for row in rows}
+        missing = {value for ids in references.values() for value in ids} - by_id.keys()
+        if missing:
+            targets = await self.session.scalars(
+                select(Schedule)
+                .where(Schedule.id.in_(missing), Schedule.user_id == user_id)
+                .options(selectinload(Schedule.slots))
+                .execution_options(populate_existing=True)
+            )
+            by_id.update((row.id, row) for row in targets)
+        if missing - by_id.keys():
+            raise AppError(
+                409, "SCHEDULE_RESULT_INCOMPLETE", "Сохранённый результат расписания неполон"
+            )
+        return {
+            row.id: restore_plan(
+                row, tuple(restore_plan(by_id[value]) for value in references[row.id])
+            )
+            for row in rows
+        }
+
+    async def read_tasks(
+        self, user_id: UUID, days: tuple[date, ...], references: set[UUID]
+    ) -> list[Task]:
+        rows = await self.session.scalars(
+            select(Task)
+            .where(
+                Task.user_id == user_id,
+                or_(
+                    Task.planned_date.in_(days) & Task.deleted_at.is_(None),
+                    Task.id.in_(references),
+                ),
+            )
+            .order_by(Task.planned_date, Task.id)
+            .execution_options(populate_existing=True)
+        )
+        return list(rows)
+
     async def next_version(self, user_id: UUID, day: date) -> int:
         maximum = await self.session.scalar(
             select(func.max(Schedule.version)).where(

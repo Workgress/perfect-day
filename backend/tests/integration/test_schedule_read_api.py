@@ -21,6 +21,7 @@ from app.modules.planner.contracts import (
     TaskRef,
     UnscheduledTask,
 )
+from app.modules.schedule.calendar_schemas import CalendarPeriodQuery
 from app.modules.schedule.models import Schedule, ScheduleSlot, ScheduleTrigger, TaskReplanReceipt
 from app.modules.schedule.read_models import ScheduleReadResult
 from app.modules.schedule.reader import ScheduleReader
@@ -83,6 +84,49 @@ async def get_schedule(api: TasksAPI, day: date = DAY, token: str | None = None)
     if response.status_code == 200:
         assert ScheduleReadResult.model_validate(response.json()).planned_date == day
     return response
+
+
+async def test_period_reader_batches_month_without_writes(schedule_api: TasksAPI) -> None:
+    api = schedule_api
+    task = await create_task(api)
+    before = await snapshot(api)
+    counts = []
+    statements: list[str] = []
+
+    def capture(conn: Any, cursor: Any, sql: str, *args: Any) -> None:
+        statements.append(sql)
+
+    for length in (1, 7, 42):
+        statements.clear()
+        event.listen(api.auth.engine.sync_engine, "before_cursor_execute", capture)
+        try:
+            async with AsyncSession(api.auth.engine) as session, session.begin():
+                result = await ScheduleReader(session).get_period(
+                    api.user_id,
+                    CalendarPeriodQuery.model_validate(
+                        {"from": DAY, "to": DAY + timedelta(days=length - 1)}
+                    ),
+                )
+        finally:
+            event.remove(api.auth.engine.sync_engine, "before_cursor_execute", capture)
+        counts.append(len(statements))
+        assert len(result) == length
+        assert result[0].schedule is not None
+        assert task["id"] in {str(item.id) for item in result[0].tasks}
+        assert all(day.schedule is None and not day.tasks for day in result[1:])
+        assert all(sql.lstrip().upper().startswith("SELECT") for sql in statements)
+    assert counts == [3, 3, 3]
+    assert await snapshot(api) == before
+
+
+async def test_period_reader_does_not_expose_another_owners_data(schedule_api: TasksAPI) -> None:
+    api = schedule_api
+    await create_task(api)
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        result = await ScheduleReader(session).get_period(
+            uuid4(), CalendarPeriodQuery.model_validate({"from": DAY, "to": TARGET})
+        )
+    assert all(day.schedule is None and not day.tasks for day in result)
 
 
 async def create_task(api: TasksAPI, **overrides: Any) -> dict[str, Any]:

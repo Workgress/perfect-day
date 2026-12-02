@@ -1,11 +1,12 @@
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.modules.planner.contracts import PlanResult, TaskRef
+from app.modules.schedule.calendar_schemas import CalendarPeriodQuery
 from app.modules.schedule.explanations import schedule_explanations
 from app.modules.schedule.models import Schedule
 from app.modules.schedule.planning_schemas import (
@@ -14,6 +15,7 @@ from app.modules.schedule.planning_schemas import (
     TaskMoveRecommendation,
 )
 from app.modules.schedule.read_models import (
+    SchedulePeriodReadDay,
     ScheduleReadMetrics,
     ScheduleReadMove,
     ScheduleReadResult,
@@ -22,6 +24,7 @@ from app.modules.schedule.read_models import (
     ScheduleReadWarning,
 )
 from app.modules.schedule.repository import ScheduleRepository
+from app.modules.tasks.schemas import TaskResponse
 
 
 def _task_id(ref: TaskRef) -> UUID:
@@ -36,6 +39,53 @@ class ScheduleReader:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.repository = ScheduleRepository(session)
+
+    async def get_period(
+        self, user_id: UUID, query: CalendarPeriodQuery
+    ) -> tuple[SchedulePeriodReadDay, ...]:
+        days = tuple(
+            query.from_date + timedelta(days=index)
+            for index in range((query.to_date - query.from_date).days + 1)
+        )
+        rows = await self.repository.active(user_id, days)
+        plans = await self.repository.read_results(user_id, tuple(rows.values()))
+        task_ids: dict[date, set[UUID]] = {}
+        for day, row in rows.items():
+            plan = plans[row.id]
+            task_ids[day] = {
+                *(slot.task_id for slot in row.slots if slot.task_id is not None),
+                *(_task_id(item.task) for item in plan.unscheduled),
+                *(_task_id(item.task) for item in plan.recommendations),
+                *(_task_id(item.task) for item in plan.moves),
+                *(_task_id(item.task) for item in plan.warnings if item.task is not None),
+            }
+        references = {value for values in task_ids.values() for value in values}
+        tasks = await self.repository.read_tasks(user_id, days, references)
+        if references - {task.id for task in tasks}:
+            raise AppError(
+                409, "SCHEDULE_RESULT_INCOMPLETE", "Сохранённый результат расписания неполон"
+            )
+        try:
+            task_models = {task.id: TaskResponse.model_validate(task) for task in tasks}
+            return tuple(
+                SchedulePeriodReadDay(
+                    date=day,
+                    schedule=self._read_schedule(rows[day], plans[rows[day].id])
+                    if day in rows
+                    else None,
+                    tasks=tuple(
+                        task_models[task.id]
+                        for task in tasks
+                        if task.id in task_ids.get(day, set())
+                        or (task.planned_date == day and task.deleted_at is None)
+                    ),
+                )
+                for day in days
+            )
+        except ValueError as exc:
+            raise AppError(
+                409, "SCHEDULE_RESULT_INCOMPLETE", "Сохранённый результат расписания неполон"
+            ) from exc
 
     async def get_details(self, user_id: UUID, day: date) -> SchedulePlanningDetails | None:
         row = (await self.repository.active(user_id, (day,))).get(day)
