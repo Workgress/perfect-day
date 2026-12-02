@@ -22,6 +22,7 @@ from app.core.security import (
 from app.modules.auth.delivery import VerificationPublisher, VerificationPublishError
 from app.modules.auth.models import AuthSession, EmailTokenPurpose
 from app.modules.auth.oauth_provider import OAuthIdentity
+from app.modules.auth.oauth_state import OAuthLinkCompletion
 from app.modules.auth.repository import AuthRepository
 
 
@@ -237,6 +238,36 @@ class AuthService:
                 return await self._issue_session(user.id, datetime.now(UTC), ip, user_agent)
         await self._publish(email, token, expires_at, lease)
         return PendingOAuthVerification(expires_at)
+
+    async def link_oauth(
+        self, context: AuthContext, provider: str, completion: OAuthLinkCompletion
+    ) -> None:
+        if (
+            completion.link.user_id != context.user.id
+            or completion.link.session_id != context.session_id
+        ):
+            raise AppError(
+                403,
+                "OAUTH_LINK_CONTEXT_MISMATCH",
+                "Начните привязку заново из текущего аккаунта",
+            )
+        async with self.session.begin():
+            # Use the same lock order as OAuth registration/login before user/session locks.
+            await self.repository.lock_external_identity(provider, completion.identity.subject)
+            await self._lock_context(context)
+            owner = await self.repository.external_identity_owner(
+                provider, completion.identity.subject
+            )
+            if owner is not None and owner != context.user.id:
+                raise AppError(
+                    409,
+                    "OAUTH_IDENTITY_ALREADY_LINKED",
+                    "Аккаунт провайдера уже привязан к другому пользователю",
+                )
+            if owner is None:
+                await self.repository.add_external_identity(
+                    context.user.id, provider, completion.identity.subject
+                )
 
     async def refresh(
         self,

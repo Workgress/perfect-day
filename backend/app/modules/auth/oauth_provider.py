@@ -51,7 +51,9 @@ class OAuthClient:
             raise AppError(503, "OAUTH_NOT_CONFIGURED", "Вход через провайдера не настроен")
         return cls(provider, client_id, secret, str(uri))
 
-    def authorization_url(self, state: str, verifier: str, nonce: str) -> str:
+    def authorization_url(
+        self, state: str, verifier: str, nonce: str, *, linking: bool = False
+    ) -> str:
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
         params = {
             "response_type": "code",
@@ -64,9 +66,13 @@ class OAuthClient:
         if self.provider == "google":
             endpoint = "https://accounts.google.com/o/oauth2/v2/auth"
             params.update(scope="openid email", nonce=nonce)
+            if linking:
+                params["prompt"] = "select_account consent"
         else:
             endpoint = "https://oauth.yandex.ru/authorize"
             params["scope"] = "login:info login:email"
+            if linking:
+                params["force_confirm"] = "yes"
         return f"{endpoint}?{urlencode(params)}"
 
     async def identity(

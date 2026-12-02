@@ -60,6 +60,19 @@ def test_authorization_requests_only_identity_and_uses_pkce(provider: str) -> No
     assert ("nonce" in query) == (provider == "google")
 
 
+@pytest.mark.parametrize("provider", ["google", "yandex"])
+def test_linking_requests_explicit_account_selection(provider: str) -> None:
+    client = OAuthClient(provider, "client-id", "secret", "https://api.example.com/callback")
+    query = parse_qs(
+        urlsplit(client.authorization_url("state", "verifier", "nonce", linking=True)).query
+    )
+    if provider == "google":
+        assert query["prompt"] == ["select_account consent"]
+    else:
+        assert query["force_confirm"] == ["yes"]
+    assert "calendar" not in query["scope"][0]
+
+
 async def test_google_checks_signed_identity(signing_key: rsa.RSAPrivateKey) -> None:
     seen = []
 

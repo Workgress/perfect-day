@@ -22,6 +22,16 @@ def test_registration_documents_email_conflict() -> None:
     }
 
 
+def test_oauth_linking_routes_document_bearer_and_do_not_issue_tokens() -> None:
+    paths = create_app().openapi()["paths"]
+    for action, model in (("start", "OAuthStartResponse"), ("complete", "MessageResponse")):
+        operation = paths[f"/api/v1/auth/oauth/{{provider}}/link/{action}"]["post"]
+        assert operation["security"] == [{"OAuth2PasswordBearer": []}]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+            "$ref": f"#/components/schemas/{model}"
+        }
+
+
 @pytest.mark.parametrize(
     ("state", "status"),
     [

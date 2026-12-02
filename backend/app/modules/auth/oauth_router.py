@@ -13,11 +13,11 @@ from app.core.errors import AppError
 from app.core.private_api import PrivateAPIRoute
 from app.core.rate_limit import AuthRateLimiter
 from app.core.redis import get_redis
-from app.core.security import generate_token
+from app.core.security import AuthContext, generate_token, get_auth_context
 from app.modules.auth.cookies import set_oauth_verification_cookie, set_refresh_cookie
 from app.modules.auth.dependencies import client_ip, get_auth_limiter, get_auth_service
 from app.modules.auth.oauth_provider import OAuthClient, OAuthProvider
-from app.modules.auth.oauth_state import STATE_TTL, OAuthStateStore
+from app.modules.auth.oauth_state import STATE_TTL, OAuthLinkContext, OAuthStateStore
 from app.modules.auth.schemas import MessageResponse, TokenResponse
 from app.modules.auth.service import AuthService, PendingOAuthVerification
 
@@ -64,9 +64,42 @@ async def start(
     settings: Annotated[Settings, Depends(get_settings)],
     store: Annotated[OAuthStateStore, Depends(get_oauth_store)],
 ) -> OAuthStartResponse:
+    return await start_operation(provider, response, settings, store)
+
+
+@router.post(
+    "/{provider}/link/start",
+    response_model=OAuthStartResponse,
+    dependencies=[Depends(require_trusted_origin), Depends(limit_oauth)],
+    summary="Начать привязку провайдера к текущему аккаунту",
+)
+async def start_link(
+    provider: OAuthProvider,
+    response: Response,
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[OAuthStateStore, Depends(get_oauth_store)],
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+) -> OAuthStartResponse:
+    return await start_operation(
+        provider,
+        response,
+        settings,
+        store,
+        link=OAuthLinkContext(user_id=context.user.id, session_id=context.session_id),
+    )
+
+
+async def start_operation(
+    provider: OAuthProvider,
+    response: Response,
+    settings: Settings,
+    store: OAuthStateStore,
+    *,
+    link: OAuthLinkContext | None = None,
+) -> OAuthStartResponse:
     client = OAuthClient.configured(provider, settings)
     binding = generate_token()
-    state, operation = await store.begin(provider, binding)
+    state, operation = await store.begin(provider, binding, link=link)
     response.set_cookie(
         cookie_name(provider),
         binding,
@@ -78,7 +111,9 @@ async def start(
     )
     response.headers["Cache-Control"] = "no-store"
     return OAuthStartResponse(
-        authorization_url=client.authorization_url(state, operation.verifier, operation.nonce)
+        authorization_url=client.authorization_url(
+            state, operation.verifier, operation.nonce, linking=link is not None
+        )
     )
 
 
@@ -112,10 +147,11 @@ async def callback(
     if code is None or binding is None:
         raise store.invalid()
     identity = await client.identity(code, operation.verifier, operation.nonce, http)
-    completion = await store.complete_code(provider, binding, identity)
+    completion = await store.complete_code(provider, binding, identity, link=operation.link)
+    purpose = "&purpose=link" if operation.link is not None else ""
     return RedirectResponse(
         f"{str(settings.frontend_url).rstrip('/')}/login/oauth/callback#code={completion}"
-        f"&provider={provider}",
+        f"&provider={provider}{purpose}",
         status_code=303,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -171,3 +207,33 @@ async def complete(
         samesite="lax",
     )
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
+
+
+@router.post(
+    "/{provider}/link/complete",
+    response_model=MessageResponse,
+    dependencies=[Depends(require_trusted_origin), Depends(limit_oauth)],
+    summary="Подтвердить привязку провайдера в исходной сессии",
+)
+async def complete_link(
+    provider: OAuthProvider,
+    body: OAuthCompleteRequest,
+    request: Request,
+    response: Response,
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[OAuthStateStore, Depends(get_oauth_store)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+) -> MessageResponse:
+    completion = await store.consume_link_code(
+        provider, body.code.get_secret_value(), request.cookies.get(cookie_name(provider))
+    )
+    await service.link_oauth(context, provider, completion)
+    response.delete_cookie(
+        cookie_name(provider),
+        path=f"{settings.api_prefix}/auth/oauth",
+        httponly=True,
+        secure=settings.secure_refresh_cookie,
+        samesite="lax",
+    )
+    return MessageResponse(message="Аккаунт провайдера привязан")

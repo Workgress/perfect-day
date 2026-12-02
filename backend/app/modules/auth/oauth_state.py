@@ -1,6 +1,7 @@
 """Expiring, browser-bound OAuth operations. Consumption is atomic in Redis."""
 
 import json
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from redis.asyncio import Redis
@@ -24,10 +25,23 @@ return value
 """
 
 
+class OAuthLinkContext(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    user_id: UUID
+    session_id: UUID
+
+
+class OAuthLinkCompletion(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    identity: OAuthIdentity
+    link: OAuthLinkContext
+
+
 class OAuthState(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     verifier: str = Field(repr=False)
     nonce: str = Field(repr=False)
+    link: OAuthLinkContext | None = None
 
 
 class OAuthStateStore:
@@ -75,8 +89,10 @@ class OAuthStateStore:
     def invalid() -> AppError:
         return AppError(400, "OAUTH_OPERATION_INVALID", "Запрос входа недействителен или устарел")
 
-    async def begin(self, provider: OAuthProvider, binding: str) -> tuple[str, OAuthState]:
-        operation = OAuthState(verifier=generate_token(), nonce=generate_token())
+    async def begin(
+        self, provider: OAuthProvider, binding: str, *, link: OAuthLinkContext | None = None
+    ) -> tuple[str, OAuthState]:
+        operation = OAuthState(verifier=generate_token(), nonce=generate_token(), link=link)
         state = await self._save(provider, "state", binding, operation.model_dump_json(), STATE_TTL)
         return state, operation
 
@@ -90,8 +106,18 @@ class OAuthStateStore:
             raise self.invalid() from None
 
     async def complete_code(
-        self, provider: OAuthProvider, binding: str, identity: OAuthIdentity
+        self,
+        provider: OAuthProvider,
+        binding: str,
+        identity: OAuthIdentity,
+        *,
+        link: OAuthLinkContext | None = None,
     ) -> str:
+        if link is not None:
+            completion = OAuthLinkCompletion(identity=identity, link=link)
+            return await self._save(
+                provider, "link-complete", binding, completion.model_dump_json(), COMPLETION_TTL
+            )
         return await self._save(
             provider, "complete", binding, identity.model_dump_json(), COMPLETION_TTL
         )
@@ -104,4 +130,13 @@ class OAuthStateStore:
             return OAuthIdentity.model_validate_json(payload)
         except ValidationError:
             # A ticket from an older deployment cannot authorize registration.
+            raise self.invalid() from None
+
+    async def consume_link_code(
+        self, provider: OAuthProvider, code: str, binding: str | None
+    ) -> OAuthLinkCompletion:
+        payload = await self._consume(provider, "link-complete", code, binding)
+        try:
+            return OAuthLinkCompletion.model_validate_json(payload)
+        except ValidationError:
             raise self.invalid() from None
