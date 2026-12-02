@@ -68,6 +68,12 @@ async def read_calendar_period(
     query: Annotated[CalendarPeriodQuery, Depends(get_calendar_period_query)],
 ) -> CalendarPeriodResult:
     async with reader.session.begin():
+        await reader.session.connection(
+            execution_options={
+                "isolation_level": "REPEATABLE READ",
+                "postgresql_readonly": True,
+            }
+        )
         profile = await ProfileRepository(reader.session).get(user.id)
         if profile is None or profile.onboarding_completed_at is None:
             raise AppError(409, "ONBOARDING_REQUIRED", "Сначала завершите настройку профиля")

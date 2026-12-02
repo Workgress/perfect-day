@@ -49,6 +49,7 @@ class LinkParser(HTMLParser):
 def mailpit() -> Iterator[Mailpit]:
     container = (
         DockerContainer("axllent/mailpit:latest")
+        .with_command("--smtp-disable-rdns")
         .with_exposed_ports(1025, 8025)
         .waiting_for(HttpWaitStrategy(8025).with_startup_timeout(30))
     )

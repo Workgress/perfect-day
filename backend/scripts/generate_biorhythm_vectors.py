@@ -20,6 +20,7 @@ from app.modules.biorhythm.types import (
     ForecastPeriod,
     Step,
 )
+from app.modules.users.schemas import ProfileResponse
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "contracts" / "fixtures"
 BIRTH = datetime(2000, 1, 1, tzinfo=UTC)
@@ -285,15 +286,17 @@ def vectors_document() -> Document:
 
 def examples_document() -> Document:
     birth = BIRTH.replace(hour=12)
-    profile = {
-        "birth_date": "2000-01-01",
-        "birth_time": "12:00:00",
-        "timezone": "UTC",
-        "chronotype": "dove",
-        "work_start": "08:00:00",
-        "work_end": "18:00:00",
-        "sleep_time": "23:00:00",
-    }
+    profile = ProfileResponse.model_validate(
+        {
+            "birth_date": "2000-01-01",
+            "birth_time": "12:00:00",
+            "timezone": "UTC",
+            "chronotype": "dove",
+            "work_start": "08:00:00",
+            "work_end": "18:00:00",
+            "sleep_time": "23:00:00",
+        }
+    ).model_dump(mode="json")
     document = {
         "id": "11111111-1111-4111-8111-111111111111",
         "email": "person@example.test",

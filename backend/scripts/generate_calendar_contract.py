@@ -27,6 +27,7 @@ def content() -> bytes:
                 "missing_day": "status=missing, no generation, null occupancy and details, not 404",
                 "empty_plan": "status=saved, normal system intervals and calculated occupancy",
                 "read_only": "never generate, replan, or change saved versions",
+                "consistency": "profile and plans share a repeatable-read read-only transaction",
                 "summary": "day references and occupancy, without slots or free windows",
                 "full": "summary plus existing day read model and free windows",
                 "intervals": "UTC half-open intervals; actual elapsed time including DST",

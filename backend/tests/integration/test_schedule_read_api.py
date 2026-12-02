@@ -155,6 +155,136 @@ async def test_calendar_period_http_uses_saved_plans_without_writes(
     assert await snapshot(api) == before
 
 
+async def test_calendar_reads_profile_and_plans_from_one_snapshot(
+    schedule_api: TasksAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = schedule_api
+    await create_task(api)
+    before = (await get_schedule(api)).json()
+    read = ScheduleReader.get_period
+    updated = False
+
+    async def concurrent_update(self: ScheduleReader, user_id, query):
+        nonlocal updated
+        if not updated:
+            updated = True
+            response = await api.auth.client.patch(
+                "/api/v1/me/profile",
+                json={"work_start": "10:00:00", "work_end": "17:00:00"},
+                headers={"Authorization": f"Bearer {api.token}"},
+            )
+            assert response.status_code == 200, response.text
+        return await read(self, user_id, query)
+
+    monkeypatch.setattr(ScheduleReader, "get_period", concurrent_update)
+    response = await api.auth.client.get(
+        "/api/v1/schedule/period",
+        params={"from": DAY.isoformat(), "to": DAY.isoformat(), "detail": "full"},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["days"][0]["schedule"] == before
+    assert response.json()["occupancy"]["capacity_min"] == 540
+    assert (await get_schedule(api)).json()["version"] == before["version"] + 1
+    current = await api.auth.client.get(
+        "/api/v1/schedule/period",
+        params={"from": DAY.isoformat(), "to": DAY.isoformat()},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert current.status_code == 200, current.text
+    assert current.json()["occupancy"]["capacity_min"] == 360
+    assert current.json()["days"][0]["schedule_ref"]["version"] == before["version"] + 1
+
+
+@pytest.mark.parametrize("detail", ["summary", "full"])
+async def test_calendar_distinguishes_empty_saved_day_from_missing_plan(
+    schedule_api: TasksAPI,
+    detail: str,
+) -> None:
+    api = schedule_api
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        await ScheduleService(session, FrozenClock(NOW)).replan(
+            api.user_id,
+            DAY,
+            ScheduleTrigger.INITIAL,
+        )
+    before = await snapshot(api)
+    response = await api.auth.client.get(
+        "/api/v1/schedule/period",
+        params={
+            "from": DAY.isoformat(),
+            "to": (DAY + timedelta(days=1)).isoformat(),
+            "detail": detail,
+        },
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 200, response.text
+    saved, missing = response.json()["days"]
+    assert saved["status"] == "saved" and saved["occupancy"]["busy_min"] == 0
+    assert saved["occupancy"]["free_min"] > 0
+    assert missing["status"] == "missing" and missing["occupancy"] is None
+    if detail == "full":
+        assert any(slot["kind"] == "lunch" for slot in saved["schedule"]["slots"])
+        assert saved["free_windows"] and missing["free_windows"] is None
+    assert await snapshot(api) == before
+
+
+async def test_calendar_period_is_scoped_to_authenticated_owner(schedule_api: TasksAPI) -> None:
+    api = schedule_api
+    task = await create_task(api)
+    assert (
+        await api.auth.register(email=f"{uuid4().hex}@auth-tests.example.com")
+    ).status_code == 202
+    verified = await api.auth.verify(api.auth.publisher.messages[-1][1])
+    assert verified.status_code == 200
+    token = verified.json()["access_token"]
+    await prepare(api, token)
+    response = await api.auth.client.get(
+        "/api/v1/schedule/period",
+        params={"from": DAY.isoformat(), "to": DAY.isoformat(), "detail": "full"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["saved_days"] == 0 and response.json()["occupancy"] is None
+    assert task["id"] not in response.text
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"timezone": "Not/AZone"},
+        {"slot_count": 999},
+        {"future_schedule_ids": [str(uuid4())]},
+    ],
+)
+async def test_calendar_rejects_corrupted_saved_plan_without_writes(
+    schedule_api: TasksAPI,
+    changes: dict[str, Any],
+) -> None:
+    api = schedule_api
+    await create_task(api)
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        row = await session.scalar(
+            select(Schedule).where(
+                Schedule.user_id == api.user_id,
+                Schedule.date == DAY,
+                Schedule.is_active.is_(True),
+            )
+        )
+        row.summary = row.summary | changes
+    before = await snapshot(api)
+    response = await api.auth.client.get(
+        "/api/v1/schedule/period",
+        params={"from": DAY.isoformat(), "to": DAY.isoformat()},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "SCHEDULE_RESULT_INCOMPLETE"
+    assert response.headers["cache-control"] == "no-store"
+    assert await snapshot(api) == before
+
+
 async def create_task(api: TasksAPI, **overrides: Any) -> dict[str, Any]:
     response = await api.request(
         "POST",

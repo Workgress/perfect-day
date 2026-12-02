@@ -79,6 +79,8 @@ async def test_period_returns_saved_and_missing_days_with_no_cache(
         "from=2026-12-02&to=2026-12-03&detail=summary&detail=full",
         "from=2026-12-02&from=2026-12-02&to=2026-12-03",
         "from=2026-12-02&to=2026-12-03&timezone=UTC",
+        "from=2026-12-02&to=2026-12-03&to=2026-12-03",
+        "from=10000-01-01&to=10000-01-02",
     ],
 )
 async def test_invalid_queries_fail_before_database_access(
@@ -143,6 +145,37 @@ async def test_missing_period_returns_null_totals_instead_of_404(calendar_api: R
     )
     assert response.status_code == 200
     assert response.json()["occupancy"] is None
+
+
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        ("0001-01-01", "0001-01-01"),
+        ("9999-12-31", "9999-12-31"),
+        ("2028-02-28", "2028-03-01"),
+        ("2026-12-28", "2027-01-07"),
+        ("2028-01-31", "2028-03-12"),
+    ],
+)
+async def test_empty_calendar_handles_leap_year_and_date_boundaries(
+    calendar_api: ReadAPI,
+    start: str,
+    end: str,
+) -> None:
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    days = tuple(first + timedelta(days=index) for index in range((last - first).days + 1))
+    calendar_api.reader.get_period.return_value = tuple(
+        SchedulePeriodReadDay(date=day, schedule=None, tasks=()) for day in days
+    )
+    response = await calendar_api.client.get(
+        "/api/v1/schedule/period",
+        params={"from": start, "to": end, "detail": "full"},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert [day["date"] for day in payload["days"]] == [day.isoformat() for day in days]
+    assert payload["saved_days"] == 0 and payload["missing_days"] == len(days)
+    assert payload["occupancy"] is None
 
 
 async def test_invalid_profile_is_reported_without_reading_plans(calendar_api: ReadAPI) -> None:
