@@ -215,6 +215,101 @@ async def test_provider_errors_are_sanitized(status: int) -> None:
     assert "private" not in str(error.value)
 
 
+@pytest.mark.parametrize("provider", ["google", "yandex"])
+@pytest.mark.parametrize(
+    ("status", "provider_error", "expected_status", "expected_code"),
+    [
+        (400, "invalid_grant", 400, "OAUTH_CODE_INVALID"),
+        (400, "bad_verification_code", 400, "OAUTH_CODE_INVALID"),
+        (401, "invalid_client", 503, "OAUTH_CONFIGURATION_ERROR"),
+        (400, "unauthorized_client", 503, "OAUTH_CONFIGURATION_ERROR"),
+        (400, "invalid_scope", 503, "OAUTH_CONFIGURATION_ERROR"),
+        (400, "redirect_uri_mismatch", 503, "OAUTH_CONFIGURATION_ERROR"),
+        (400, "access_denied", 400, "OAUTH_ACCESS_DENIED"),
+        (200, "temporarily_unavailable", 503, "OAUTH_PROVIDER_UNAVAILABLE"),
+        (200, "server_error", 503, "OAUTH_PROVIDER_UNAVAILABLE"),
+        (500, "invalid_grant", 503, "OAUTH_PROVIDER_UNAVAILABLE"),
+        (429, "invalid_grant", 503, "OAUTH_PROVIDER_UNAVAILABLE"),
+        (400, "private-error-code", 400, "OAUTH_PROVIDER_ERROR"),
+        (400, ["invalid_grant"], 400, "OAUTH_PROVIDER_ERROR"),
+    ],
+)
+async def test_token_errors_distinguish_retry_and_configuration(
+    provider: str, status: int, provider_error: object, expected_status: int, expected_code: str
+) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            status,
+            json={
+                "error": provider_error,
+                "error_description": "private-token-and-client-secret",
+                "error_uri": "https://attacker.example",
+                "access_token": "private-token",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(AppError) as error:
+            await OAuthClient(provider, "client-id", "secret", "https://api/cb").identity(
+                "code", "verifier", "nonce", http
+            )
+    assert error.value.status_code == expected_status
+    assert error.value.body.code == expected_code
+    assert error.value.body.details == {}
+    assert "private" not in str(error.value) and "attacker" not in str(error.value)
+    assert len(requests) == 1
+
+
+async def test_userinfo_error_is_not_treated_as_token_exchange_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=(
+                {"access_token": "private-token"}
+                if request.url.path == "/token"
+                else {"error": "invalid_client", "error_description": "private"}
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(AppError) as error:
+            await OAuthClient("yandex", "client-id", "secret", "https://api/cb").identity(
+                "code", "verifier", "nonce", http
+            )
+    assert error.value.body.code == "OAUTH_PROVIDER_ERROR"
+
+
+@pytest.mark.parametrize("content", [b"<html>private error</html>", b"null", b"\xff\xfe"])
+async def test_non_json_error_responses_are_safe(content: bytes) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(400, content=content))
+    ) as http:
+        with pytest.raises(AppError) as error:
+            await OAuthClient("google", "client-id", "secret", "https://api/cb").identity(
+                "code", "verifier", "nonce", http
+            )
+    assert error.value.body.code == "OAUTH_PROVIDER_ERROR"
+
+
+@pytest.mark.parametrize("claim", ["exp", "iat"])
+async def test_google_rejects_nonfinite_timestamps_without_server_error(
+    signing_key: rsa.RSAPrivateKey, claim: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = {"id_token": google_token(signing_key, **{claim: float("inf")})}
+        return httpx.Response(200, json=body if request.url.path == "/token" else jwks(signing_key))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(AppError) as error:
+            await OAuthClient("google", "client-id", "secret", "https://api/cb").identity(
+                "code", "verifier", "nonce", http
+            )
+    assert error.value.body.code == "OAUTH_PROVIDER_ERROR"
+
+
 async def test_network_errors_are_sanitized() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("sensitive", request=request)

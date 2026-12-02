@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator
-from typing import Annotated
+from collections.abc import AsyncIterator, Callable, Coroutine
+from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -9,19 +9,33 @@ from redis.asyncio import Redis
 
 from app.core.config import Settings, get_settings
 from app.core.csrf import require_trusted_origin
-from app.core.errors import AppError
 from app.core.private_api import PrivateAPIRoute
 from app.core.rate_limit import AuthRateLimiter
 from app.core.redis import get_redis
 from app.core.security import AuthContext, generate_token, get_auth_context
 from app.modules.auth.cookies import set_oauth_verification_cookie, set_refresh_cookie
 from app.modules.auth.dependencies import client_ip, get_auth_limiter, get_auth_service
+from app.modules.auth.oauth_errors import provider_response_error
 from app.modules.auth.oauth_provider import OAuthClient, OAuthProvider
 from app.modules.auth.oauth_state import STATE_TTL, OAuthLinkContext, OAuthStateStore
 from app.modules.auth.schemas import MessageResponse, TokenResponse
 from app.modules.auth.service import AuthService, PendingOAuthVerification
 
-router = APIRouter(prefix="/auth/oauth", tags=["auth"], route_class=PrivateAPIRoute)
+
+class OAuthAPIRoute(PrivateAPIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def without_referrer(request: Request) -> Response:
+            response = await handler(request)
+            # Callback URLs contain provider codes even when processing fails.
+            response.headers["Referrer-Policy"] = "no-referrer"
+            return response
+
+        return without_referrer
+
+
+router = APIRouter(prefix="/auth/oauth", tags=["auth"], route_class=OAuthAPIRoute)
 
 
 class OAuthStartResponse(BaseModel):
@@ -131,7 +145,7 @@ async def callback(
     http: Annotated[httpx.AsyncClient, Depends(get_oauth_http_client)],
     state: Annotated[str, Query(min_length=1, max_length=256)],
     code: Annotated[str | None, Query(min_length=1, max_length=4096)] = None,
-    error: Annotated[str | None, Query(max_length=256)] = None,
+    error: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
 ) -> RedirectResponse:
     client = OAuthClient.configured(provider, settings)
     if any(
@@ -140,10 +154,12 @@ async def callback(
         if key in request.query_params
     ):
         raise store.invalid()
+    if (code is None) == (error is None):
+        raise store.invalid()
     binding = request.cookies.get(cookie_name(provider))
     operation = await store.consume_state(provider, state, binding)
     if error is not None:
-        raise AppError(400, "OAUTH_ACCESS_DENIED", "Вход через провайдера отменён")
+        raise provider_response_error(error)
     if code is None or binding is None:
         raise store.invalid()
     identity = await client.identity(code, operation.verifier, operation.nonce, http)

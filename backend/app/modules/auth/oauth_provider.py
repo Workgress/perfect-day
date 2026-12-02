@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, Valida
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.modules.auth.oauth_errors import oauth_error, provider_response_error, provider_unavailable
 
 type OAuthProvider = Literal["google", "yandex"]
 
@@ -29,10 +30,6 @@ def provider_email(value: object) -> str | None:
         return str(TypeAdapter(EmailStr).validate_python(value)).lower()
     except ValidationError:
         return None
-
-
-def oauth_error(code: str = "OAUTH_PROVIDER_ERROR") -> AppError:
-    return AppError(400, code, "Не удалось завершить вход через провайдера")
 
 
 @dataclass(frozen=True)
@@ -88,6 +85,7 @@ class OAuthClient:
                 client,
                 "POST",
                 endpoint,
+                token_exchange=True,
                 data={
                     "grant_type": "authorization_code",
                     "code": code,
@@ -114,23 +112,36 @@ class OAuthClient:
                 email=provider_email(info.get("default_email")),
             )
         except httpx.HTTPError:
-            raise AppError(
-                503, "OAUTH_PROVIDER_UNAVAILABLE", "Провайдер временно недоступен"
-            ) from None
-        except (ValueError, KeyError, TypeError, jwt.PyJWTError):
+            raise provider_unavailable() from None
+        except (ValueError, KeyError, TypeError, OverflowError, jwt.PyJWTError):
             raise oauth_error() from None
 
     @staticmethod
     async def _json(
-        client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        *,
+        token_exchange: bool = False,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         response = await client.request(method, url, **kwargs)
         if response.status_code == 429 or response.status_code >= 500:
-            raise AppError(503, "OAUTH_PROVIDER_UNAVAILABLE", "Провайдер временно недоступен")
-        if response.status_code != 200:
+            raise provider_unavailable()
+        # Error codes are interpreted only on token responses, never on userinfo/JWKS.
+        # Redirects are rejected before reading their body and are never followed.
+        if response.status_code != 200 and not (
+            token_exchange and response.status_code in {400, 401, 403}
+        ):
             raise oauth_error()
         body = response.json()
-        if not isinstance(body, dict) or "error" in body:
+        if not isinstance(body, dict):
+            raise oauth_error()
+        if "error" in body:
+            if token_exchange:
+                raise provider_response_error(body["error"], token_exchange=True)
+            raise oauth_error()
+        if response.status_code != 200:
             raise oauth_error()
         return body
 
