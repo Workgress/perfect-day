@@ -129,6 +129,32 @@ async def test_period_reader_does_not_expose_another_owners_data(schedule_api: T
     assert all(day.schedule is None and not day.tasks for day in result)
 
 
+@pytest.mark.parametrize("detail", ["summary", "full"])
+async def test_calendar_period_http_uses_saved_plans_without_writes(
+    schedule_api: TasksAPI, detail: str
+) -> None:
+    api = schedule_api
+    await create_task(api)
+    daily = (await get_schedule(api)).json()
+    before = await snapshot(api)
+    response = await api.auth.client.get(
+        "/api/v1/schedule/period",
+        params={"from": DAY.isoformat(), "to": TARGET.isoformat(), "detail": detail},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["saved_days"] == 1
+    assert body["missing_days"] == (TARGET - DAY).days
+    assert body["days"][0]["schedule_ref"]["id"] == daily["id"]
+    assert body["days"][0]["occupancy"]["busy_min"] == 30
+    assert all(day["status"] == "missing" for day in body["days"][1:])
+    if detail == "full":
+        assert body["days"][0]["schedule"] == daily
+    assert await snapshot(api) == before
+
+
 async def create_task(api: TasksAPI, **overrides: Any) -> dict[str, Any]:
     response = await api.request(
         "POST",

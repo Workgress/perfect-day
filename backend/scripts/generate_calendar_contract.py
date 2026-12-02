@@ -16,7 +16,7 @@ def content() -> bytes:
         {
             "method": "GET",
             "path": "/api/v1/schedule/period",
-            "implementation_stage": 2,
+            "implementation_stage": 3,
             "authentication": "current_user",
             "cache_control": "no-store",
             "semantics": {
@@ -31,6 +31,17 @@ def content() -> bytes:
                 "full": "summary plus existing day read model and free windows",
                 "intervals": "UTC half-open intervals; actual elapsed time including DST",
                 "occupancy": "union of task intervals clipped to available working intervals",
+                "availability_basis": (
+                    "current profile work days, work/wake/sleep times and lunch in saved timezone; "
+                    "saved lunch/break/rest slots also block availability"
+                ),
+                "dst_boundaries": (
+                    "fold: earliest start, latest end; gap: shift forward by transition offset"
+                ),
+                "minute_rounding": (
+                    "floor daily capacity and free elapsed minutes after summing intervals; "
+                    "busy=capacity-free; exact timestamps retained in free_windows"
+                ),
                 "free_windows": "available intervals minus task union, sorted and merged",
                 "period_totals": (
                     "sum saved days only; missing_days explicitly marks incomplete data"
@@ -42,7 +53,7 @@ def content() -> bytes:
             },
             "errors": {
                 "401": ["AUTHENTICATION_REQUIRED"],
-                "409": ["ONBOARDING_REQUIRED", "SCHEDULE_RESULT_INCOMPLETE"],
+                "409": ["ONBOARDING_REQUIRED", "PROFILE_INCOMPLETE", "SCHEDULE_RESULT_INCOMPLETE"],
                 "422": ["VALIDATION_ERROR"],
             },
             "query_schema": CalendarPeriodQuery.model_json_schema(mode="validation"),
