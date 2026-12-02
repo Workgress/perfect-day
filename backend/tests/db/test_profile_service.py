@@ -61,6 +61,15 @@ async def test_new_user_document_and_empty_patch_follow_contract(session: AsyncS
         "work_start",
         "work_end",
         "sleep_time",
+        "wake_time",
+        "work_days",
+        "lunch_start",
+        "lunch_duration_min",
+        "short_break_duration_min",
+        "long_break_duration_min",
+        "short_break_after_min",
+        "long_break_after_min",
+        "intensity_gap_min",
     }
 
 
@@ -80,6 +89,42 @@ async def test_partial_patch_preserves_omitted_fields_and_name(session: AsyncSes
     assert update.profile.work_start == time(9)
     assert update.profile.chronotype is Chronotype.OWL
     assert update.document.display_name == "Алексей"
+
+
+async def test_settings_are_persisted_and_partial_updates_validate_saved_values(
+    session: AsyncSession,
+) -> None:
+    user = await make_user(session)
+    service = ProfileService(session, CLOCK)
+    await service.update_profile(
+        user.id,
+        ProfilePatch.model_validate(
+            BIRTH
+            | {
+                "wake_time": "06:30:00",
+                "work_days": [5, 1, 3],
+                "lunch_duration_min": 0,
+                "long_break_after_min": 180,
+                "long_break_duration_min": 45,
+                "intensity_gap_min": 5,
+            }
+        ),
+    )
+    await service.update_profile(user.id, ProfilePatch(short_break_after_min=150))
+    user_id = user.id
+    session.expire_all()
+    saved = await service.get_document(user_id)
+    assert saved.profile is not None
+    assert saved.profile.wake_time == time(6, 30)
+    assert saved.profile.work_days == [1, 3, 5]
+    assert saved.profile.lunch_duration_min == 0
+    assert saved.profile.short_break_after_min == 150
+    assert saved.profile.long_break_after_min == 180
+    assert saved.profile.long_break_duration_min == 45
+    assert saved.profile.intensity_gap_min == 5
+    with pytest.raises(ProfileValidationError):
+        await service.update_profile(user_id, ProfilePatch(long_break_after_min=120))
+    assert await service.get_document(user_id) == saved
 
 
 async def test_onboarding_progress_tracks_saved_data_not_client_flags(

@@ -46,6 +46,19 @@ class UserProfile(Base):
         CheckConstraint("lunch_duration_min BETWEEN 0 AND 180", name="lunch_duration_range"),
         CheckConstraint("work_end > work_start", name="work_window"),
         CheckConstraint(
+            "short_break_duration_min BETWEEN 1 AND 120 AND "
+            "long_break_duration_min BETWEEN 1 AND 120 AND "
+            "long_break_duration_min >= short_break_duration_min",
+            name="break_durations",
+        ),
+        CheckConstraint(
+            "short_break_after_min BETWEEN 5 AND 480 AND "
+            "long_break_after_min BETWEEN 5 AND 480 AND "
+            "long_break_after_min > short_break_after_min",
+            name="break_thresholds",
+        ),
+        CheckConstraint("intensity_gap_min BETWEEN 0 AND 60", name="intensity_gap_range"),
+        CheckConstraint(
             "work_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]::smallint[]",
             name="work_days_range",
         ),
@@ -83,6 +96,21 @@ class UserProfile(Base):
         ARRAY(SmallInteger),
         default=lambda: [1, 2, 3, 4, 5],
         server_default=text("'{1,2,3,4,5}'"),
+    )
+    short_break_duration_min: Mapped[int] = mapped_column(
+        SmallInteger, default=15, server_default=text("15")
+    )
+    long_break_duration_min: Mapped[int] = mapped_column(
+        SmallInteger, default=30, server_default=text("30")
+    )
+    short_break_after_min: Mapped[int] = mapped_column(
+        SmallInteger, default=90, server_default=text("90")
+    )
+    long_break_after_min: Mapped[int] = mapped_column(
+        SmallInteger, default=120, server_default=text("120")
+    )
+    intensity_gap_min: Mapped[int] = mapped_column(
+        SmallInteger, default=10, server_default=text("10")
     )
     onboarding_completed_at: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

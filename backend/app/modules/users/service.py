@@ -69,17 +69,45 @@ def _normalize_birth(state: ProfileFields) -> datetime | None:
 def _read_state(profile: UserProfile) -> ProfileState:
     state = ProfileState.model_validate(profile)
     # Earlier versions accepted seconds; v1 DTOs and UI work in whole minutes.
-    for name in ("work_start", "work_end", "sleep_time"):
+    for name in ("work_start", "work_end", "sleep_time", "wake_time", "lunch_start"):
         setattr(state, name, getattr(state, name).replace(second=0, microsecond=0))
     state.birth_at_utc = _normalize_birth(state)
     return state
 
 
 def _valid_regime(state: ProfileFields) -> bool:
-    return state.work_end > state.work_start and all(
-        value.second == 0 and value.microsecond == 0
-        for value in (state.work_start, state.work_end, state.sleep_time)
-    )
+    try:
+        _validate_regime(state)
+    except ProfileValidationError:
+        return False
+    return True
+
+
+def _validate_regime(state: ProfileFields) -> None:
+    if state.work_end <= state.work_start:
+        raise ProfileValidationError(
+            "work_end", "WORK_WINDOW_INVALID", "Конец рабочего дня должен быть позже начала"
+        )
+    if state.wake_time == state.sleep_time:
+        raise ProfileValidationError(
+            "wake_time", "SLEEP_WINDOW_INVALID", "Время сна и пробуждения не должны совпадать"
+        )
+    for name in ("work_start", "work_end", "sleep_time", "wake_time", "lunch_start"):
+        value = getattr(state, name)
+        if value.second or value.microsecond:
+            raise ProfileValidationError(name, "TIME_PRECISION_INVALID", "Секунды должны быть 00")
+    if state.long_break_duration_min < state.short_break_duration_min:
+        raise ProfileValidationError(
+            "long_break_duration_min",
+            "BREAK_DURATION_INVALID",
+            "Длинный перерыв не должен быть короче короткого",
+        )
+    if state.long_break_after_min <= state.short_break_after_min:
+        raise ProfileValidationError(
+            "long_break_after_min",
+            "BREAK_THRESHOLD_INVALID",
+            "Порог длинного перерыва должен быть больше порога короткого",
+        )
 
 
 def _document(user: User, state: ProfileState | None) -> ProfileDocument:
@@ -95,6 +123,15 @@ def _document(user: User, state: ProfileState | None) -> ProfileDocument:
             work_start=state.work_start,
             work_end=state.work_end,
             sleep_time=state.sleep_time,
+            wake_time=state.wake_time,
+            work_days=state.work_days,
+            lunch_start=state.lunch_start,
+            lunch_duration_min=state.lunch_duration_min,
+            short_break_duration_min=state.short_break_duration_min,
+            long_break_duration_min=state.long_break_duration_min,
+            short_break_after_min=state.short_break_after_min,
+            long_break_after_min=state.long_break_after_min,
+            intensity_gap_min=state.intensity_gap_min,
         )
         if state.birth_date is None:
             step = "birth_date"
@@ -171,10 +208,7 @@ class ProfileService:
             if "birth_time" in patch.model_fields_set:
                 state.birth_time_known = patch.birth_time is not None
             birth_utc = _normalize_birth(state)
-            if state.work_end <= state.work_start:
-                raise ProfileValidationError(
-                    "work_end", "WORK_WINDOW_INVALID", "Конец рабочего дня должен быть позже начала"
-                )
+            _validate_regime(state)
             if (
                 state.birth_date is not None
                 and state.birth_date

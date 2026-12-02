@@ -23,7 +23,21 @@ async def get_me(user: CurrentUser, service: Profiles) -> ProfileDocument:
     return await service.get_document(user.id)
 
 
-@router.patch("/me/profile", response_model=ProfileDocument, summary="Частичное изменение профиля")
+@router.patch(
+    "/me/profile",
+    response_model=ProfileDocument,
+    summary="Частичное изменение профиля",
+    description=(
+        "Обновляет только переданные поля профиля и режима. Время: HH:mm:00, timezone: IANA. "
+        "work_days: уникальные номера дней недели от 1 до 7; [] отключает рабочие дни. "
+        "lunch_duration_min=0 отключает обед. Длительности перерывов: 1–120 минут, "
+        "пороги непрерывной работы: 5–480 минут, intensity_gap_min: 0–60 минут. "
+        "Длинный перерыв не короче короткого, его порог строго больше короткого. "
+        "Согласованность проверяется с учётом сохранённых параметров. "
+        "display_name можно очистить через null. Настройки режима не принимают null. "
+        "Возвращает полный актуальный профиль. Cache-Control: no-store."
+    ),
+)
 async def patch_profile(
     body: ProfilePatch,
     user: CurrentUser,
