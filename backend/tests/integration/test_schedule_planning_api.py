@@ -56,6 +56,132 @@ async def seed_pending(api: TasksAPI) -> str:
         return str(task.id)
 
 
+async def test_saved_sleep_settings_control_generation_and_manual_checks(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    updated = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={"wake_time": "16:00:00", "sleep_time": "18:00:00"},
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert updated.status_code == 200, updated.text
+    task = await create_task(api)
+    plan = (await get_schedule(api)).json()
+    own = next(slot for slot in plan["slots"] if slot["task_id"] == task["id"])
+    awake = datetime(DAY.year, DAY.month, DAY.day, 11, tzinfo=UTC)
+    sleep = datetime(DAY.year, DAY.month, DAY.day, 13, tzinfo=UTC)
+    assert (
+        awake
+        <= datetime.fromisoformat(own["start_at"])
+        < datetime.fromisoformat(own["end_at"])
+        <= sleep
+    )
+    before = await snapshot(api)
+    result = await call(
+        api,
+        "POST",
+        "check-placement",
+        {
+            "task_id": task["id"],
+            "version": task["version"],
+            "planned_date": DAY.isoformat(),
+            "start_at": awake.isoformat(),
+            "end_at": (awake + timedelta(minutes=30)).isoformat(),
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["allowed"]
+    rejected = await call(
+        api,
+        "POST",
+        "check-placement",
+        {
+            "task_id": task["id"],
+            "version": task["version"],
+            "planned_date": DAY.isoformat(),
+            "start_at": (awake - timedelta(minutes=30)).isoformat(),
+            "end_at": awake.isoformat(),
+        },
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert not rejected.json()["allowed"]
+    assert any(reason["code"] == "OUTSIDE_WORK_WINDOW" for reason in rejected.json()["reasons"])
+    assert await snapshot(api) == before
+
+
+async def test_saved_break_rules_control_generation_replan_and_manual_checks(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    updated = await api.auth.client.patch(
+        "/api/v1/me/profile",
+        json={
+            "short_break_after_min": 45,
+            "long_break_after_min": 90,
+            "short_break_duration_min": 20,
+        },
+        headers={"Authorization": f"Bearer {api.token}"},
+    )
+    assert updated.status_code == 200, updated.text
+    pinned_start = datetime(DAY.year, DAY.month, DAY.day, 3, tzinfo=UTC)
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        user = await session.get(User, api.user_id)
+        assert user is not None
+        await make_task(
+            session,
+            user,
+            planned_date=DAY,
+            type="routine",
+            duration_min=60,
+            is_pinned=True,
+            pinned_start=pinned_start,
+        )
+    task = await create_task(api, duration_min=15)
+    plan = (await get_schedule(api)).json()
+    assert any(
+        slot["kind"] == "break"
+        and datetime.fromisoformat(slot["end_at"]) - datetime.fromisoformat(slot["start_at"])
+        == timedelta(minutes=20)
+        for slot in plan["slots"]
+    )
+    start = pinned_start + timedelta(minutes=75)
+    rejected = await call(
+        api,
+        "POST",
+        "check-placement",
+        {
+            "task_id": task["id"],
+            "version": task["version"],
+            "planned_date": DAY.isoformat(),
+            "start_at": start.isoformat(),
+            "end_at": (start + timedelta(minutes=15)).isoformat(),
+        },
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert not rejected.json()["allowed"]
+    assert any(
+        reason["code"] in {"INSUFFICIENT_BREAK", "INTERVAL_OCCUPIED"}
+        for reason in rejected.json()["reasons"]
+    )
+    replanned = await call(
+        api,
+        "POST",
+        "replan",
+        {
+            "planned_date": DAY.isoformat(),
+            "schedule_version": plan["version"],
+        },
+    )
+    assert replanned.status_code == 200, replanned.text
+    assert any(
+        slot["kind"] == "break"
+        and datetime.fromisoformat(slot["end_at"]) - datetime.fromisoformat(slot["start_at"])
+        == timedelta(minutes=20)
+        for slot in replanned.json()["schedule"]["slots"]
+    )
+
+
 async def test_details_exposes_one_saved_version_without_writes_or_calculation(
     schedule_api: TasksAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:

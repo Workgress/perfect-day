@@ -529,7 +529,7 @@ async def test_profile_change_refreshes_existing_future_schedule_versions(
     assert rows[1].summary["metrics"]["capacity_min"] == 600
 
 
-async def test_incomplete_legacy_profile_does_not_produce_a_partial_plan(
+async def test_legacy_lunch_seconds_are_normalized_without_changing_saved_regime(
     session: AsyncSession,
 ) -> None:
     from datetime import time
@@ -539,13 +539,13 @@ async def test_incomplete_legacy_profile_does_not_produce_a_partial_plan(
     assert profile is not None
     profile.lunch_start = time(12, 0, 30)
     await session.flush()
-    with pytest.raises(AppError) as error:
-        await ScheduleService(session, CLOCK).complete(user.id, uuid4(), request())
-    assert error.value.body.code == "PROFILE_INCOMPLETE" and await counts(session, user.id) == (
-        0,
-        0,
-        0,
-    )
+    result = await ScheduleService(session, CLOCK).complete(user.id, uuid4(), request())
+    assert result.onboarding.completed_at == NOW
+    assert await counts(session, user.id) == (1, 1, 1)
+    await session.refresh(profile)
+    assert profile.lunch_start == time(12, 0, 30)
+    lunch = await session.scalar(select(ScheduleSlot).where(ScheduleSlot.kind == "lunch"))
+    assert lunch is not None and lunch.start_at.second == 0
 
 
 async def test_existing_tasks_of_an_incomplete_user_are_not_silently_replaced(
@@ -639,7 +639,7 @@ async def test_unplaced_scheduled_task_becomes_pending_after_replan(session: Asy
 
 
 @pytest.mark.parametrize("lunch", [False, True])
-async def test_dst_work_and_lunch_validation_remain_shared_422_errors(
+async def test_dst_work_and_lunch_boundaries_use_shared_calendar_policy(
     session: AsyncSession, lunch: bool
 ) -> None:
     from datetime import time
@@ -650,9 +650,10 @@ async def test_dst_work_and_lunch_validation_remain_shared_422_errors(
     profile.timezone = "Europe/Berlin"
     profile.work_start = time.min if lunch else time(2, 30)
     profile.work_end = time(5)
+    profile.wake_time = time.min
     profile.lunch_start = time(2, 30)
     await session.flush()
     clock = FrozenClock(datetime(2026, 3, 29, tzinfo=UTC))
-    with pytest.raises(AppError) as error:
-        await ScheduleService(session, clock).preview(user.id, request(day=date(2026, 3, 29)))
-    assert error.value.status_code == 422 and error.value.body.code == "VALIDATION_ERROR"
+    preview = await ScheduleService(session, clock).preview(user.id, request(day=date(2026, 3, 29)))
+    assert len(preview.slots) == 1 and not preview.unscheduled_task_indexes
+    assert await counts(session, user.id) == (0, 0, 0)

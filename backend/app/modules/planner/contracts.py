@@ -75,13 +75,19 @@ class PlanProfile:
     lunch_start: time = time(12)
     lunch_duration_min: int = 60
     work_days: tuple[int, ...] = (1, 2, 3, 4, 5)
+    wake_time: time = time(7)
+    short_break_duration_min: int = 15
+    long_break_duration_min: int = 30
+    short_break_after_min: int = 90
+    long_break_after_min: int = 120
+    intensity_gap_min: int = 10
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "birth_utc", to_utc(self.birth_utc))
         parse_timezone(self.timezone)
         if self.chronotype not in get_args(Chronotype.__value__):
             raise ValueError("Unknown chronotype")
-        for field in ("work_start", "work_end", "sleep_time", "lunch_start"):
+        for field in ("work_start", "work_end", "sleep_time", "wake_time", "lunch_start"):
             value = getattr(self, field)
             _local_time(value, field)
             if value.second or value.microsecond:
@@ -94,6 +100,22 @@ class PlanProfile:
             raise ValueError("work_days must contain ISO weekdays from 1 to 7")
         if len(set(self.work_days)) != len(self.work_days):
             raise ValueError("work_days must not contain duplicates")
+        if self.wake_time == self.sleep_time:
+            raise ValueError("Sleep and wake times must differ")
+        for name, lower, upper in (
+            ("short_break_duration_min", 1, 120),
+            ("long_break_duration_min", 1, 120),
+            ("short_break_after_min", 5, 480),
+            ("long_break_after_min", 5, 480),
+            ("intensity_gap_min", 0, 60),
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or not lower <= value <= upper:
+                raise ValueError(f"Invalid {name}")
+        if self.long_break_duration_min < self.short_break_duration_min:
+            raise ValueError("Long breaks must not be shorter than short breaks")
+        if self.long_break_after_min <= self.short_break_after_min:
+            raise ValueError("Long break threshold must exceed short break threshold")
         object.__setattr__(self, "work_days", tuple(self.work_days))
 
 

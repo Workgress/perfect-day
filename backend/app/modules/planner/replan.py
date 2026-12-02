@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
 
-from app.modules.planner.constraints import ConstraintError, overlaps, profile_lunch
+from app.modules.planner.constraints import ConstraintError, overlaps, profile_lunches
 from app.modules.planner.contracts import (
     Interval,
     PlacementChange,
@@ -153,16 +153,30 @@ def _validate_pin_history(context: PlanContext, previous: tuple[PlanSlot, ...]) 
 def _with_lunch(
     context: PlanContext, grid: TimeGrid, preserved: tuple[PlanSlot, ...]
 ) -> tuple[PlanSlot, ...]:
-    # A begun/taken lunch is authoritative even after profile edits; never book it twice.
-    if not context.include_profile_lunch or any(slot.kind == "lunch" for slot in preserved):
+    if not context.include_profile_lunch:
         return preserved
-    lunch = profile_lunch(context, grid)
-    if lunch is None or lunch.interval.end <= context.now:
+    configured = profile_lunches(context, grid)
+    taken = tuple(slot for slot in preserved if slot.kind == "lunch")
+    if taken and not all(
+        any(
+            lunch.interval.start <= old.interval.start < old.interval.end <= lunch.interval.end
+            for lunch in configured
+        )
+        for old in taken
+    ):
         return preserved
-    if lunch.interval.start < context.now:
-        lunch = replace(lunch, interval=Interval(context.now, lunch.interval.end))
+    lunches = tuple(
+        replace(
+            lunch, interval=Interval(max(context.now, lunch.interval.start), lunch.interval.end)
+        )
+        for lunch in configured
+        if lunch.interval.end > context.now
+        and not any(overlaps(lunch.interval, old.interval) for old in taken)
+    )
+    if not lunches:
+        return preserved
     explained = explain_slots(
-        replace(context, fixed_slots=()), (lunch,), day_policy(context.profile, context.day)
+        replace(context, fixed_slots=()), lunches, day_policy(context.profile, context.day)
     )
     return (*preserved, *explained)
 

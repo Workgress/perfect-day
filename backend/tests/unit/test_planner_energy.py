@@ -26,7 +26,16 @@ BIRTH = datetime(2000, 1, 1, 12, tzinfo=UTC)
 
 
 def profile() -> PlanProfile:
-    return PlanProfile(BIRTH, "UTC", "dove", time.min, time(23), time(1))
+    return PlanProfile(
+        BIRTH,
+        "UTC",
+        "dove",
+        time.min,
+        time(23),
+        time(23, 59),
+        wake_time=time.min,
+        work_days=(1, 2, 3, 4, 5, 6, 7),
+    )
 
 
 def task(kind: TaskKind = "intellectual", duration: int = 15) -> PlanTask:

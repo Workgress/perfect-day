@@ -43,6 +43,12 @@ def profile_snapshot(state: ProfileState | None) -> PlanProfile:
             state.lunch_start,
             state.lunch_duration_min,
             tuple(state.work_days),
+            wake_time=state.wake_time,
+            short_break_duration_min=state.short_break_duration_min,
+            long_break_duration_min=state.long_break_duration_min,
+            short_break_after_min=state.short_break_after_min,
+            long_break_after_min=state.long_break_after_min,
+            intensity_gap_min=state.intensity_gap_min,
         )
     except ValueError as exc:
         raise ProfileIncompleteError() from exc

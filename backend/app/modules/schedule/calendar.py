@@ -1,8 +1,7 @@
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import timedelta
 
-from app.core.time import local_day_bounds, local_time_candidates, parse_timezone
+from app.modules.planner.availability import regime_lunch_intervals, regime_work_intervals
 from app.modules.planner.contracts import Interval
 from app.modules.schedule.calendar_schemas import (
     CalendarDayDetails,
@@ -50,15 +49,6 @@ def _subtract(base: tuple[Interval, ...], blocks: Iterable[Interval]) -> tuple[I
     return _merge(result)
 
 
-def _boundary(day: date, clock: time, tz: ZoneInfo, *, end: bool = False) -> datetime:
-    wall = datetime.combine(day, clock)
-    candidates = local_time_candidates(wall, tz)
-    if candidates:
-        return candidates[-1] if end else candidates[0]
-    shifted = (wall.replace(tzinfo=tz, fold=fold).astimezone(UTC) for fold in (0, 1))
-    return min(at for at in shifted if at.astimezone(tz).replace(tzinfo=None) >= wall)
-
-
 def _minutes(intervals: Iterable[Interval]) -> int:
     return sum((item.end - item.start for item in intervals), timedelta()) // timedelta(minutes=1)
 
@@ -77,32 +67,12 @@ def day_occupancy(
     schedule: ScheduleReadResult, profile: ProfileFields
 ) -> tuple[CalendarOccupancy, tuple[CalendarInterval, ...]]:
     day = schedule.planned_date
-    if day.isoweekday() not in profile.work_days or profile.wake_time == profile.sleep_time:
-        return _occupancy(0, 0), ()
-    tz = parse_timezone(schedule.timezone)
-    day_start, day_end = local_day_bounds(day, tz)
-    work_start = max(day_start, _boundary(day, profile.work_start, tz))
-    work_end = min(day_end, _boundary(day, profile.work_end, tz, end=True))
-    if work_start >= work_end:
-        return _occupancy(0, 0), ()
+    work = regime_work_intervals(day, profile, timezone=schedule.timezone)
     blocks = [
         Interval(slot.start_at, slot.end_at) for slot in schedule.slots if slot.kind != "task"
     ]
-    wake = _boundary(day, profile.wake_time, tz)
-    sleep = _boundary(day, profile.sleep_time, tz, end=True)
-    if profile.wake_time < profile.sleep_time:
-        if day_start < wake:
-            blocks.append(Interval(day_start, wake))
-        if sleep < day_end:
-            blocks.append(Interval(sleep, day_end))
-    elif sleep < wake:
-        blocks.append(Interval(sleep, wake))
-    if profile.lunch_duration_min:
-        lunch_days = (day - timedelta(days=1), day) if day > date.min else (day,)
-        for lunch_day in lunch_days:
-            lunch = _boundary(lunch_day, profile.lunch_start, tz)
-            blocks.append(Interval(lunch, lunch + timedelta(minutes=profile.lunch_duration_min)))
-    available = _subtract((Interval(work_start, work_end),), blocks)
+    blocks.extend(regime_lunch_intervals(day, profile, timezone=schedule.timezone))
+    available = _subtract(work, blocks)
     free = _subtract(
         available,
         (Interval(slot.start_at, slot.end_at) for slot in schedule.slots if slot.kind == "task"),

@@ -206,6 +206,7 @@ def test_dst_day_rest_capacity_uses_elapsed_minutes_not_local_clock_subtraction(
         birth_utc=at(12, day=day) - timedelta(days=644),
         timezone="Europe/Berlin",
         work_start=time.min,
+        wake_time=time.min,
         work_end=time(4),
         lunch_duration_min=0,
     )
@@ -230,6 +231,7 @@ def test_explanation_disambiguates_both_sides_of_a_repeated_clock() -> None:
         ctx.profile,
         timezone="Europe/Berlin",
         work_start=time.min,
+        wake_time=time.min,
         work_end=time(4),
         lunch_duration_min=0,
     )
@@ -368,7 +370,7 @@ def test_deadline_is_an_inclusive_calendar_day_when_selecting_target(offset: int
     assert item.deadline == DAY + timedelta(days=offset)
 
 
-def test_auto_transfer_skips_nonworking_target_dates_but_not_the_explicit_source_day() -> None:
+def test_auto_transfer_uses_configured_working_target_dates() -> None:
     ctx = context(task(), elapsed=14, future_days=(future(1), future(2)))
     ctx = replace(ctx, profile=replace(ctx.profile, work_days=(1,)))
     result = build_schedule(ctx)

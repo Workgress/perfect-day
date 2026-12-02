@@ -10,10 +10,10 @@ from app.core.time import (
     LocalTimeError,
     local_day_bounds,
     local_time_candidates,
-    local_to_utc,
     parse_timezone,
     to_utc,
 )
+from app.modules.planner.availability import local_boundary, regime_work_intervals
 from app.modules.planner.config import (
     GRID_STEP_MINUTES,
     MAX_TASK_DURATION_MINUTES,
@@ -54,6 +54,7 @@ class TimeGrid:
     work_window: Interval
     available_window: Interval | None
     starts: tuple[datetime, ...]
+    work_intervals: tuple[Interval, ...]
 
 
 def make_time_grid(context: PlanContext) -> TimeGrid:
@@ -63,18 +64,25 @@ def make_time_grid(context: PlanContext) -> TimeGrid:
     with _time_errors("day"):
         day_start, day_end = local_day_bounds(day, tz)
     with _time_errors("work_start"):
-        work_start = local_to_utc(datetime.combine(day, profile.work_start), tz)
+        work_start = local_boundary(day, profile.work_start, tz)
     with _time_errors("work_end"):
-        work_end = local_to_utc(datetime.combine(day, profile.work_end), tz)
+        work_end = local_boundary(day, profile.work_end, tz, end=True)
     if not day_start <= work_start < work_end <= day_end:
         raise PlannerTimeError(
             "work_end", "WORK_WINDOW_INVALID", "Рабочее окно должно находиться внутри дня"
         )
     work = Interval(work_start, work_end)
+    with _time_errors("sleep_time"):
+        windows = regime_work_intervals(day, profile)
     available = None
     starts: list[datetime] = []
-    if context.now < work_end:
-        available = Interval(max(work_start, context.now), work_end)
+    remaining = tuple(
+        Interval(max(window.start, context.now), window.end)
+        for window in windows
+        if context.now < window.end
+    )
+    if remaining:
+        available = Interval(remaining[0].start, remaining[-1].end)
         step = timedelta(minutes=GRID_STEP_MINUTES)
         # Integer timedelta arithmetic preserves microseconds and the original anchor.
         index = (available.start - work_start) // step
@@ -82,7 +90,8 @@ def make_time_grid(context: PlanContext) -> TimeGrid:
         if at < available.start:
             at += step
         while at < work_end:
-            starts.append(at)
+            if any(window.start <= at < window.end for window in remaining):
+                starts.append(at)
             at += step
     return TimeGrid(
         day,
@@ -92,6 +101,7 @@ def make_time_grid(context: PlanContext) -> TimeGrid:
         work,
         available,
         tuple(starts),
+        windows,
     )
 
 
@@ -116,6 +126,8 @@ def candidate_intervals(grid: TimeGrid, duration_min: int) -> tuple[Interval, ..
         end = start + duration
         if end > grid.work_window.end:
             break
+        if not any(window.start <= start < end <= window.end for window in grid.work_intervals):
+            continue
         if grid.mode == "preview" and (
             not _preview_boundary(start, tz)
             or not _preview_boundary(end, tz)
