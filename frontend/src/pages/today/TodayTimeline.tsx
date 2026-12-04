@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMatch, useNavigate } from 'react-router'
 import { paths, taskPath } from '@/app/router/paths'
 import { apiError } from '@/shared/api/errors'
@@ -10,10 +11,13 @@ import styles from './TodayPage.module.css'
 import dashboardStyles from './TodayDashboard.module.css'
 import { TodayPlanSummary } from './TodayPlanSummary'
 import { TodayEmptyWindows } from './TodayEmptyWindows'
-import { todayWindows } from './todayWindowsModel'
 import { usePlannerDetails } from './usePlannerDetails'
 import { plannerExplanation } from '@/shared/lib/plannerText'
 import { TodayLoading } from './TodayLoading'
+import { useTaskActions } from './useTaskActions'
+import type { Task } from '@/shared/model/task'
+import { Toast } from '@/shared/ui/toast/Toast'
+import { XIcon } from '@/shared/ui/icon/icons'
 
 export function TodayTimeline({
   state,
@@ -27,7 +31,35 @@ export function TodayTimeline({
   replanDisabled?: boolean
 }) {
   const navigate = useNavigate()
-  const user = useSessionStore((state) => state.user)
+  const generation = useSessionStore((state) => state.generation)
+  const timezone = useSessionStore((state) => state.timezone)
+  const [movedTask, setMovedTask] = useState<Task>()
+  const [moveFeedback, setMoveFeedback] = useState(false)
+  const moveActions = useTaskActions(
+    movedTask,
+    state.day?.schedule
+      ? { ...state.day.schedule, planned_date: state.day.date, timezone: state.day.timezone }
+      : undefined,
+    timezone,
+  )
+  const moveTask = async (task: Task, date: string, start: string) => {
+    const restoreFocus = document.activeElement?.getAttribute('data-timeline-drag-task') === task.id
+    setMovedTask(task)
+    setMoveFeedback(false)
+    const saved = await moveActions.execute({ kind: 'move', date, start }, task)
+    if (useSessionStore.getState().generation === generation) {
+      setMoveFeedback(true)
+      if (restoreFocus)
+        requestAnimationFrame(() => {
+          if (
+            document.activeElement === document.body &&
+            useSessionStore.getState().generation === generation
+          )
+            document.querySelector<HTMLElement>(`[data-timeline-drag-task="${task.id}"]`)?.focus()
+        })
+    }
+    return saved
+  }
   const details = usePlannerDetails(
     state.day?.schedule
       ? {
@@ -53,6 +85,32 @@ export function TodayTimeline({
 
   return (
     <div className={styles.plan}>
+      {moveFeedback && moveActions.notice ? (
+        <Toast className={styles.notice} onDismiss={() => setMoveFeedback(false)}>
+          <p>{moveActions.notice}</p>
+          <Button
+            variant="ghost"
+            size="s"
+            aria-label="Закрыть уведомление"
+            onClick={() => setMoveFeedback(false)}
+          >
+            <XIcon size={16} />
+          </Button>
+        </Toast>
+      ) : null}
+      {moveActions.blocked ? (
+        <div className={styles.replanFeedback} role="alert">
+          <p>Перед следующим переносом нужно обновить данные задачи и расписания.</p>
+          <Button
+            variant="secondary"
+            size="s"
+            disabled={moveActions.pending}
+            onClick={() => void moveActions.execute({ kind: 'refresh' })}
+          >
+            Обновить данные
+          </Button>
+        </div>
+      ) : null}
       {state.loading ? (
         <TodayLoading />
       ) : state.error ? (
@@ -124,11 +182,11 @@ export function TodayTimeline({
           <div className={dashboardStyles.planMain}>
             <DailyTimeline
               day={day!}
-              windows={
-                !state.day.tasks.length ? todayWindows(state.day, user?.chronotype) : undefined
-              }
               selectedTaskId={selected}
               onTaskSelect={open}
+              onTaskMove={moveTask}
+              movesDisabled={moveActions.pending || replanDisabled}
+              isTaskMoveBlocked={moveActions.isBlocked}
               onCreateTask={create}
             />
             <TaskDayList

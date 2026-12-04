@@ -131,7 +131,7 @@ export function TodayPlanSummary({
             </div>
             {task && next ? (
               <>
-                <Link className={styles.nextTitle} to={taskPath(task.id)}>
+                <Link className={styles.nextTitle} to={taskPath(task.id)} data-task-details-trigger>
                   {task.title}
                 </Link>
                 <p className={styles.nextMeta}>

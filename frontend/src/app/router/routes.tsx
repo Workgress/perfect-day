@@ -135,6 +135,22 @@ export const routes: RouteObject[] = [
                     lazy: async () => ({
                       Component: (await import('@/pages/calendar/CalendarPage')).CalendarPage,
                     }),
+                    children: [
+                      {
+                        path: paths.calendarTaskDetails,
+                        lazy: async () => ({
+                          Component: (await import('@/pages/calendar/CalendarTaskPage'))
+                            .CalendarTaskPage,
+                        }),
+                      },
+                      {
+                        path: paths.calendarEditTask,
+                        lazy: async () => ({
+                          Component: (await import('@/pages/calendar/CalendarTaskPage'))
+                            .CalendarEditTaskPage,
+                        }),
+                      },
+                    ],
                   },
                   {
                     path: paths.biorhythms,

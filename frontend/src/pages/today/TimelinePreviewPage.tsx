@@ -120,11 +120,7 @@ function CreationPreview({
     options: TaskFormOptions
   } | null>(null)
   return (
-    <TaskDialog
-      title="Новая задача"
-      description="Название, тип и длительность — обязательны."
-      onClose={onClose}
-    >
+    <TaskDialog title="Новая задача" onClose={onClose}>
       <TaskForm
         context={context}
         initialValues={{

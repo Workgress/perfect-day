@@ -1,19 +1,25 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { lockPageScroll } from '@/shared/lib/lockPageScroll'
 
 export function useTaskDialog(
   close: () => void,
   returnFocusSelector: string,
   initialFocusSelector = '[name="title"]',
+  fallbackFocusSelector?: string,
 ) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     const previousFocus = document.activeElement as HTMLElement | null
-    const previousOverflow = document.body.style.overflow
     if (typeof dialog.showModal === 'function') dialog.showModal()
     else dialog.setAttribute('open', '')
-    document.body.style.overflow = 'hidden'
+    const releaseScroll = lockPageScroll()
+    const onNativeClose = () => {
+      // Ignore a queued close event if this same dialog has already reopened.
+      if (!dialog.open) releaseScroll()
+    }
+    dialog.addEventListener('close', onNativeClose)
     dialog.querySelector<HTMLElement>(initialFocusSelector)?.focus()
     const viewport = window.visualViewport
     const updateViewport = (event?: Event) => {
@@ -35,12 +41,33 @@ export function useTaskDialog(
     return () => {
       viewport?.removeEventListener('resize', updateViewport)
       viewport?.removeEventListener('scroll', updateViewport)
-      if (typeof dialog.close === 'function') dialog.close()
-      document.body.style.overflow = previousOverflow
+      dialog.removeEventListener('close', onNativeClose)
+      try {
+        if (typeof dialog.close === 'function') dialog.close()
+      } finally {
+        releaseScroll()
+      }
       if (previousFocus?.isConnected && previousFocus !== document.body) previousFocus.focus()
-      else document.querySelector<HTMLElement>(returnFocusSelector)?.focus()
+      else {
+        const candidates = [
+          ...document.querySelectorAll<HTMLElement>(returnFocusSelector),
+          ...(fallbackFocusSelector
+            ? document.querySelectorAll<HTMLElement>(fallbackFocusSelector)
+            : []),
+        ]
+        candidates
+          .find((element) => {
+            if (element.closest('[hidden], [inert]') || element.matches(':disabled')) return false
+            for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
+              const style = getComputedStyle(parent)
+              if (style.display === 'none' || style.visibility === 'hidden') return false
+            }
+            return true
+          })
+          ?.focus()
+      }
     }
-  }, [returnFocusSelector, initialFocusSelector])
+  }, [returnFocusSelector, initialFocusSelector, fallbackFocusSelector])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === 'Escape' && typeof event.currentTarget.showModal !== 'function') {

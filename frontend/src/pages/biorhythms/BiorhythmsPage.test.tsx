@@ -1,4 +1,4 @@
-import { useState } from 'react'
+﻿import { useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BIORHYTHM_FIXTURES } from '@/shared/fixtures/biorhythms'
@@ -73,9 +73,22 @@ describe('biorhythm chart interactions', () => {
     await userEvent.click(screen.getByRole('switch', { name: 'Показывать критические дни' }))
     expect(container.querySelectorAll('[data-critical-date]')).toHaveLength(0)
     expect(container.querySelectorAll('path[data-cycle]')).toHaveLength(3)
-    await userEvent.click(screen.getByText('Значения в таблице'))
+    const tableButton = screen.getByRole('button', { name: 'Значения по дням' })
+    expect(tableButton).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(tableButton)
+    expect(tableButton).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('table')).toBeVisible()
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(/^Значения за /)
+    expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(4)
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(8)
+    await userEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
+    expect(tableButton).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(tableButton).toHaveFocus()
+    await userEvent.click(tableButton)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(tableButton).toHaveFocus()
   })
 
   it('shows an empty state and supports data appearing later', () => {

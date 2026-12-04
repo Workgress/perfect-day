@@ -296,11 +296,12 @@
   height: 44px;
   color: var(--status-danger);
 }
-.deleteAction .deleteButton:hover:enabled {
-  background: var(--state-hover);
+.deleteAction .deleteButton:hover:enabled,
+.deleteAction .deleteButton:focus-visible:enabled {
+  background: var(--status-danger-soft);
   color: var(--status-danger);
 }
 .deleteAction .deleteButton:active:enabled {
-  background: var(--bg-overlay);
+  background: color-mix(in srgb, var(--status-danger) 22%, transparent);
   color: var(--status-danger);
 }

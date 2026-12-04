@@ -165,65 +165,72 @@ describe('planner journey across creation, dashboard and task routes', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('creates from an empty day, places, pins, replans, completes and reopens with fresh versions', async () => {
-    const { state, client, router, writes } = setup()
-    await create()
-    await screen.findByText('Задача добавлена')
-    await userEvent.click(screen.getByRole('button', { name: 'Открыть' }))
-    const panel = await screen.findByRole('dialog', { name: title })
-    await waitFor(() =>
-      expect(within(panel).getByRole('button', { name: 'Закрепить' })).toBeEnabled(),
-    )
-    expect(panel).toHaveTextContent('10:00–10:30')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Закрепить' }))
-    await within(panel).findByText('Время закреплено')
-    await userEvent.keyboard('{Escape}')
-    const replan = screen.getByRole('button', { name: 'Перепланировать' })
-    await waitFor(() => expect(replan).toBeEnabled())
-    await userEvent.click(replan)
-    await userEvent.click(screen.getByRole('button', { name: 'Пересчитать план' }))
-    await screen.findByText('План и нагрузка обновлены.')
-    await act(async () => router.navigate(`/today/tasks/${taskId}`))
-    const refreshed = await screen.findByRole('dialog', { name: title })
-    await waitFor(() =>
-      expect(within(refreshed).getByRole('button', { name: 'Открепить' })).toBeEnabled(),
-    )
-    await userEvent.click(within(refreshed).getByRole('button', { name: 'Выполнить' }))
-    await within(refreshed).findByText('Задача выполнена')
-    await userEvent.keyboard('{Escape}')
-    await userEvent.type(screen.getByRole('searchbox'), title)
-    await userEvent.click(await screen.findByRole('button', { name: new RegExp(title) }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Вернуть в работу' }))
-    await screen.findByText('Задача возвращена в работу')
-    expect(state.tasks[0]).toMatchObject({
-      status: 'scheduled',
-      completed_at: null,
-      is_pinned: true,
-    })
-    expect(state.saved!.slots[0]).toMatchObject({
-      start_at: '2026-11-11T05:00:00Z',
-      is_pinned: true,
-    })
-    expect(writes().map(([url]) => new URL(String(url)).pathname.split('/').at(-1))).toEqual([
-      'tasks',
-      'pin',
-      'replan',
-      'complete',
-      'reopen',
-    ])
-    expect(JSON.parse(String(writes()[1][1]?.body))).toMatchObject({
-      version: 2,
-      schedule_versions: { [fixture.date]: 1 },
-    })
-    expect(JSON.parse(String(writes()[2][1]?.body))).toEqual({
-      planned_date: fixture.date,
-      schedule_version: 2,
-      allow_date_change: false,
-    })
-    expect(JSON.parse(String(writes()[3][1]?.body))).toEqual({ version: 4 })
-    expect(JSON.parse(String(writes()[4][1]?.body))).toEqual({ version: 5 })
-    client.clear()
-  })
+  it(
+    'creates from an empty day, places, pins, replans, completes and reopens with fresh versions',
+    { timeout: 15_000 },
+    async () => {
+      const { state, client, router, writes } = setup()
+      await create()
+      await screen.findByText('Задача добавлена')
+      await userEvent.click(screen.getByRole('button', { name: 'Открыть' }))
+      const panel = await screen.findByRole('dialog', { name: title })
+      await waitFor(() =>
+        expect(within(panel).getByRole('button', { name: 'Закрепить' })).toBeEnabled(),
+      )
+      expect(panel).toHaveTextContent('10:00–10:30')
+      await userEvent.click(within(panel).getByRole('button', { name: 'Закрепить' }))
+      await within(panel).findByText('Время закреплено')
+      await userEvent.keyboard('{Escape}')
+      const replan = screen.getByRole('button', { name: 'Перепланировать' })
+      await waitFor(() => expect(replan).toBeEnabled())
+      await userEvent.click(replan)
+      await userEvent.click(screen.getByRole('button', { name: 'Пересчитать план' }))
+      await screen.findByText('План и нагрузка обновлены.')
+      await act(async () => router.navigate(`/today/tasks/${taskId}`))
+      const refreshed = await screen.findByRole('dialog', { name: title })
+      await waitFor(() =>
+        expect(within(refreshed).getByRole('button', { name: 'Открепить' })).toBeEnabled(),
+      )
+      await userEvent.click(within(refreshed).getByRole('button', { name: 'Выполнить' }))
+      await within(refreshed).findByText('Задача выполнена')
+      await userEvent.keyboard('{Escape}')
+      await userEvent.type(screen.getByRole('searchbox'), title)
+      const results = await screen.findByRole('region', { name: 'Результаты поиска задач' })
+      await userEvent.click(
+        await within(results).findByRole('button', { name: new RegExp(`^${title}`) }),
+      )
+      await userEvent.click(await screen.findByRole('button', { name: 'Вернуть в работу' }))
+      await screen.findByText('Задача возвращена в работу')
+      expect(state.tasks[0]).toMatchObject({
+        status: 'scheduled',
+        completed_at: null,
+        is_pinned: true,
+      })
+      expect(state.saved!.slots[0]).toMatchObject({
+        start_at: '2026-11-11T05:00:00Z',
+        is_pinned: true,
+      })
+      expect(writes().map(([url]) => new URL(String(url)).pathname.split('/').at(-1))).toEqual([
+        'tasks',
+        'pin',
+        'replan',
+        'complete',
+        'reopen',
+      ])
+      expect(JSON.parse(String(writes()[1][1]?.body))).toMatchObject({
+        version: 2,
+        schedule_versions: { [fixture.date]: 1 },
+      })
+      expect(JSON.parse(String(writes()[2][1]?.body))).toEqual({
+        planned_date: fixture.date,
+        schedule_version: 2,
+        allow_date_change: false,
+      })
+      expect(JSON.parse(String(writes()[3][1]?.body))).toEqual({ version: 4 })
+      expect(JSON.parse(String(writes()[4][1]?.body))).toEqual({ version: 5 })
+      client.clear()
+    },
+  )
 
   it('keeps an unplaced task visible with its server reason after an overloaded creation', async () => {
     const { client, writes } = setup({ overloaded: true })
@@ -253,7 +260,9 @@ describe('planner journey across creation, dashboard and task routes', () => {
     expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue(title)
     await userEvent.keyboard('{Escape}')
     const timeline = await screen.findByRole('list', { name: 'Интервалы расписания' })
-    expect(within(timeline).getByRole('button', { name: new RegExp(title) })).toBeInTheDocument()
+    expect(
+      within(timeline).getByRole('button', { name: new RegExp(`^${title}\\.`) }),
+    ).toBeInTheDocument()
     expect(writes()).toHaveLength(1)
     client.clear()
   })

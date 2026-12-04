@@ -71,6 +71,10 @@ export function useTaskActions(task: Task | undefined, schedule: ActionSchedule,
   const latest = history.filter((item) => item.command?.task.id === task?.id).at(-1)
   const blocked =
     latest?.status === 'error' && latest.error instanceof ActionError && latest.error.needsRefresh
+  const isBlocked = (selected: Task) => {
+    const item = history.filter((entry) => entry.command?.task.id === selected.id).at(-1)
+    return item?.status === 'error' && item.error instanceof ActionError && item.error.needsRefresh
+  }
   const current = () => useSessionStore.getState().generation === generation
   const invalidate = async () => {
     if (!current()) return
@@ -193,6 +197,7 @@ export function useTaskActions(task: Task | undefined, schedule: ActionSchedule,
   return {
     pending: pending || replanLocked,
     blocked,
+    isBlocked,
     placementReady:
       schedule !== undefined &&
       (!schedule ||
@@ -203,17 +208,17 @@ export function useTaskActions(task: Task | undefined, schedule: ActionSchedule,
         : latest?.status === 'success'
           ? latest.result?.notice
           : null,
-    execute: async (action: TaskAction) => {
+    execute: async (action: TaskAction, selected = task) => {
       if (
-        !task ||
+        !selected ||
         client.isMutating({ mutationKey: key }) ||
         client.isMutating({ mutationKey: ['schedule-replan', generation] }) ||
         replanLocked ||
-        (blocked && action.kind !== 'refresh')
+        (isBlocked(selected) && action.kind !== 'refresh')
       )
         return false
       try {
-        await mutation.mutateAsync({ task, action, schedule })
+        await mutation.mutateAsync({ task: selected, action, schedule })
         return true
       } catch {
         return false

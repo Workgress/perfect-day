@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+﻿import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { cx } from '@/shared/lib/cx'
 import { BIORHYTHM_CYCLES, type BiorhythmCycle } from '@/shared/model/biorhythm'
 import { biorhythmStateLabel } from '@/shared/lib/biorhythmStateLabel'
@@ -17,6 +17,7 @@ import {
   type BiorhythmChartData,
 } from './biorhythmChartModel'
 import styles from './BiorhythmChart.module.css'
+import { BiorhythmValuesDialog } from './BiorhythmValuesDialog'
 
 type BiorhythmChartProps = {
   data: BiorhythmChartData
@@ -28,6 +29,7 @@ type BiorhythmChartProps = {
 export function BiorhythmChart({ data, selectedAt, onSelect, referenceDate }: BiorhythmChartProps) {
   const [visible, setVisible] = useState<BiorhythmCycle[]>([...CYCLE_ORDER])
   const [showCritical, setShowCritical] = useState(true)
+  const [showTable, setShowTable] = useState(false)
   const [showTooltip, setShowTooltip] = useState(true)
   const [width, setWidth] = useState(1128)
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -147,15 +149,27 @@ export function BiorhythmChart({ data, selectedAt, onSelect, referenceDate }: Bi
             </Button>
           ))}
         </div>
-        <label className={styles.criticalToggle}>
-          <span>Показывать критические дни</span>
-          <Toggle
-            checked={showCritical}
-            aria-label="Показывать критические дни"
-            onCheckedChange={setShowCritical}
-          />
-        </label>
+        <Button
+          variant="primary"
+          className={styles.tableButton}
+          data-biorhythm-values-trigger
+          aria-haspopup="dialog"
+          disabled={!hasPoints}
+          aria-expanded={showTable}
+          aria-controls={`${id}-table`}
+          onClick={() => setShowTable((current) => !current)}
+        >
+          Значения по дням
+        </Button>
       </div>
+      <label className={styles.criticalToggle}>
+        <span>Показывать критические дни</span>
+        <Toggle
+          checked={showCritical}
+          aria-label="Показывать критические дни"
+          onCheckedChange={setShowCritical}
+        />
+      </label>
       {!points.length ? (
         <div className={styles.empty} role="status">
           Нет данных за этот период.
@@ -419,45 +433,13 @@ export function BiorhythmChart({ data, selectedAt, onSelect, referenceDate }: Bi
               <p>Цвета линий соответствуют трём циклам. Значения показаны в процентах.</p>
             </section>
           </div>
-          <details className={styles.tableDetails}>
-            <summary>Значения в таблице</summary>
-            <div className={styles.tableScroll}>
-              <table>
-                <caption>Биоритмы за выбранный период · {data.timezone}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Дата{data.step === 'hour' ? ' и время' : ''}</th>
-                    {CYCLE_ORDER.map((cycle) => (
-                      <th scope="col" key={cycle}>
-                        {BIORHYTHM_CYCLES[cycle].label}
-                      </th>
-                    ))}
-                    <th scope="col">Критические циклы</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {points.map((point) => (
-                    <tr key={point.at}>
-                      <th scope="row">
-                        {formatDate(point.date, { day: 'numeric', month: 'short' })}
-                        {data.step === 'hour'
-                          ? ` ${axisLabel(point.at, point.date)} (${new Intl.DateTimeFormat('en', { timeZone: data.timezone, timeZoneName: 'shortOffset' }).formatToParts(new Date(point.at)).find((part) => part.type === 'timeZoneName')?.value})`
-                          : ''}
-                      </th>
-                      {CYCLE_ORDER.map((cycle) => (
-                        <td key={cycle}>{formatPercent(point.cycles[cycle].percent)}</td>
-                      ))}
-                      <td>
-                        {point.critical.crossings
-                          .map((crossing) => BIORHYTHM_CYCLES[crossing.cycle].label)
-                          .join(', ') || 'Нет'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
+          {showTable ? (
+            <BiorhythmValuesDialog
+              id={`${id}-table`}
+              data={data}
+              onClose={() => setShowTable(false)}
+            />
+          ) : null}
         </>
       )}
     </section>

@@ -104,11 +104,46 @@ function api(
     missing?: Set<string>
     pageSize?: number
     referenceError?: string
+    moveError?: string
   } = {},
 ) {
   const request = vi.fn<typeof fetch>(async (url, init) => {
     const path = new URL(String(url))
     const method = init?.method ?? 'GET'
+    if (path.pathname.endsWith('/move') && method === 'POST') {
+      if (options.moveError)
+        return failed(options.moveError, options.moveError === 'SERVICE_UNAVAILABLE' ? 503 : 409)
+      const selected = state.tasks.find((task) => task.id === path.pathname.split('/').at(-2))!
+      const body = JSON.parse(String(init?.body))
+      if (
+        body.version !== selected.version ||
+        body.schedule_versions[state.date] !== state.saved.version
+      )
+        return failed('SCHEDULE_VERSION_CONFLICT', 409)
+      Object.assign(selected, {
+        planned_date: body.planned_date,
+        pinned_start: body.start_at,
+        is_pinned: true,
+        version: selected.version + 1,
+      })
+      state.saved = {
+        ...state.saved,
+        version: state.saved.version + 1,
+        slots: state.saved.slots.map((slot) =>
+          slot.task_id === selected.id
+            ? {
+                ...slot,
+                start_at: body.start_at,
+                end_at: new Date(
+                  Date.parse(body.start_at) + selected.duration_min * 60_000,
+                ).toISOString(),
+                is_pinned: true,
+              }
+            : slot,
+        ),
+      }
+      return Response.json(selected)
+    }
     if (path.pathname.endsWith('/schedule/replan') && method === 'POST') {
       const body = JSON.parse(String(init?.body))
       if (body.schedule_version !== state.saved.version)
@@ -203,6 +238,81 @@ async function ready() {
 }
 
 describe('today with the saved schedule API', () => {
+  it('sends the dropped date, absolute time and versions, then reloads the pinned placement', async () => {
+    const state = data()
+    const selected = { ...state.tasks[2], duration_min: 30 }
+    state.tasks = [selected]
+    state.saved.slots = state.saved.slots
+      .filter((slot) => slot.task_id === selected.id)
+      .map((slot) => ({
+        ...slot,
+        end_at: new Date(Date.parse(slot.start_at) + 30 * 60_000).toISOString(),
+      }))
+    const original = state.saved.slots[0].start_at
+    const version = selected.version
+    const request = api(state)
+    const { client, router } = setup()
+    await ready()
+    screen.getByRole('button', { name: `Перетащить задачу «${selected.title}»` }).focus()
+    await userEvent.keyboard(' {ArrowDown}{Enter}')
+    await waitFor(() => expect(selected.is_pinned).toBe(true))
+    await ready()
+    const writes = request.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/move') && init?.method === 'POST',
+    )
+    expect(writes).toHaveLength(1)
+    const start = new Date(Date.parse(original) + 5 * 60_000).toISOString()
+    expect(JSON.parse(String(writes[0][1]?.body))).toEqual({
+      planned_date: state.date,
+      start_at: start,
+      version,
+      schedule_versions: { [state.date]: 1 },
+    })
+    expect(selected.pinned_start).toBe(start)
+    expect(state.saved.slots[0]).toMatchObject({ start_at: start, is_pinned: true })
+    expect(
+      screen.getByRole('button', {
+        name: new RegExp(`^${selected.title}\\..*10:05–10:35.*Время закреплено`),
+      }),
+    ).toBeVisible()
+    expect(router.state.location.pathname).toBe('/today')
+    client.clear()
+  })
+
+  it.each(['INTERVAL_OCCUPIED', 'SCHEDULE_VERSION_CONFLICT', 'SERVICE_UNAVAILABLE'])(
+    'restores the saved position after a rejected drop (%s) without retrying the write',
+    async (moveError) => {
+      const state = data()
+      const selected = { ...state.tasks[2], duration_min: 30 }
+      state.tasks = [selected]
+      state.saved.slots = state.saved.slots
+        .filter((slot) => slot.task_id === selected.id)
+        .map((slot) => ({
+          ...slot,
+          end_at: new Date(Date.parse(slot.start_at) + 30 * 60_000).toISOString(),
+        }))
+      const original = state.saved.slots[0].start_at
+      const request = api(state, { moveError })
+      const { client } = setup()
+      await ready()
+      screen.getByRole('button', { name: `Перетащить задачу «${selected.title}»` }).focus()
+      await userEvent.keyboard(' {ArrowDown}{Enter}')
+      await screen.findAllByText(/Данные обновлены — проверьте их перед повторным действием/)
+      await ready()
+      expect(
+        request.mock.calls.filter(
+          ([url, init]) => String(url).endsWith('/move') && init?.method === 'POST',
+        ),
+      ).toHaveLength(1)
+      expect(selected.is_pinned).toBe(false)
+      expect(state.saved.slots[0].start_at).toBe(original)
+      expect(
+        screen.getByRole('button', { name: new RegExp(`^${selected.title}\\..*10:00–10:30`) }),
+      ).toBeVisible()
+      client.clear()
+    },
+  )
+
   afterEach(() => vi.useRealTimers())
   it('searches loaded day tasks, opens a result and restores the timeline with Escape', async () => {
     api(data())

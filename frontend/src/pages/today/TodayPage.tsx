@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { paths, taskPath } from '@/app/router/paths'
 import { Button } from '@/shared/ui/button/Button'
+import { Toast } from '@/shared/ui/toast/Toast'
 import { CheckIcon, PlusIcon, RefreshIcon, SearchIcon, XIcon } from '@/shared/ui/icon/icons'
 import { localDate } from '@/shared/lib/dateTime'
 import { useCurrentTime } from '@/shared/lib/useCurrentTime'
@@ -74,6 +75,13 @@ export function TodayPage() {
     } | null
   )?.taskNotice
 
+  const dismissNotice = () => {
+    const { taskCreated: _created, taskNotice: _notice, ...state } = location.state ?? {}
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state },
+    )
+  }
   return (
     <div className={styles.today}>
       <title>Сегодня · Идеальный день</title>
@@ -161,7 +169,7 @@ export function TodayPage() {
         </div>
       ) : null}
       {created?.generation === generation ? (
-        <div className={styles.notice} role="status">
+        <Toast key={location.key} className={styles.notice} onDismiss={dismissNotice}>
           <CheckIcon size={18} />
           <div>
             <p className="text-label">Задача добавлена</p>
@@ -189,15 +197,10 @@ export function TodayPage() {
           >
             Открыть
           </Button>
-          <Button
-            variant="ghost"
-            size="s"
-            aria-label="Закрыть уведомление"
-            onClick={() => navigate(location.pathname, { replace: true, state: null })}
-          >
+          <Button variant="ghost" size="s" aria-label="Закрыть уведомление" onClick={dismissNotice}>
             <XIcon size={16} />
           </Button>
-        </div>
+        </Toast>
       ) : null}
       <TodayTimeline
         key={`${generation}:${date}:${timezone}`}
@@ -263,20 +266,16 @@ export function TodayPage() {
         />
       ) : null}
       {notice?.generation === generation ? (
-        <div className={styles.notice} role="status">
+        <Toast key={location.key} className={styles.notice} onDismiss={dismissNotice}>
           <CheckIcon size={18} />
           <div>
             <p className="text-label">{notice.message}</p>
             {notice.detail ? <p className="text-caption">{notice.detail}</p> : null}
           </div>
-          <Button
-            variant="ghost"
-            aria-label="Закрыть уведомление"
-            onClick={() => navigate(location.pathname, { replace: true, state: null })}
-          >
+          <Button variant="ghost" aria-label="Закрыть уведомление" onClick={dismissNotice}>
             <XIcon size={16} />
           </Button>
-        </div>
+        </Toast>
       ) : null}
     </div>
   )

@@ -4,7 +4,7 @@ import { ChevronDownIcon } from '@/shared/ui/icon/icons'
 import styles from './FormField.module.css'
 
 type FieldProps = {
-  label: string
+  label: ReactNode
   hint?: string
   error?: string
   className?: string

@@ -278,6 +278,33 @@ describe('task creation with the API', () => {
     client.clear()
   })
 
+  it('keeps a successful creation locked while navigation is delayed', async () => {
+    const request = vi.fn<typeof fetch>(async (_url, init) =>
+      Response.json(taskResponse(JSON.parse(String(init?.body))), { status: 201 }),
+    )
+    vi.stubGlobal('fetch', request)
+    const { router, client, generation } = setup()
+    // Keep the form mounted after success to reproduce a slow route transition.
+    vi.spyOn(router, 'navigate').mockResolvedValue(undefined)
+    await fill()
+    const form = screen.getByRole('form', { name: 'Создание задачи' })
+    fireEvent.submit(form)
+    await waitFor(() =>
+      expect(
+        client.getQueryData(
+          taskKeys.detail(generation, DAILY_SCHEDULE_FIXTURES.normal.tasks[3].id),
+        ),
+      ).toMatchObject({ title: 'Подготовиться к экзамену' }),
+    )
+    expect(screen.getByRole('button', { name: 'Добавляем задачу…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Закрыть' })).toBeDisabled()
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await act(async () => {})
+    expect(request).toHaveBeenCalledTimes(1)
+    client.clear()
+  })
+
   it('keeps the draft after field validation errors and focuses the invalid control', async () => {
     const request = vi.fn<typeof fetch>(async () =>
       Response.json(

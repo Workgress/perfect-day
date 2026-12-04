@@ -51,6 +51,7 @@ export function TaskDayList({
                   type="button"
                   className={styles.task}
                   data-task-details-trigger
+                  data-calendar-task={task.id}
                   data-task-edit-trigger
                   aria-haspopup="dialog"
                   aria-expanded={task.id === selectedTaskId}

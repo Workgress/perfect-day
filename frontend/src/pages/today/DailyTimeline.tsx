@@ -18,7 +18,9 @@ import {
 } from '@/shared/ui/icon/icons'
 import { buildTimeline, SYSTEM_SLOT_LABELS, timelineClock, timelineDuration } from './timelineModel'
 import styles from './DailyTimeline.module.css'
-import type { TodayWindow } from './todayWindowsModel'
+import { useTimelineDrag, type TimelineMove } from './useTimelineDrag'
+import { TIMELINE_PIXELS_PER_MINUTE } from './timelineModel'
+import type { CalendarInterval } from '@/shared/model/calendar'
 
 type DailyTimelineProps = {
   day: DailySchedule
@@ -27,7 +29,11 @@ type DailyTimelineProps = {
   selectedTaskId?: string | null
   onCreateTask?: (date: string, preferredStart?: string) => void
   onImportCalendar?: () => void
-  windows?: TodayWindow[]
+  onTaskMove?: TimelineMove
+  movesDisabled?: boolean
+  isTaskMoveBlocked?: (task: Task) => boolean
+  variant?: 'today' | 'calendar'
+  freeWindows?: CalendarInterval[]
 }
 
 function taskCount(count: number) {
@@ -61,15 +67,27 @@ function TimelineContent({
   selectedTaskId,
   onCreateTask,
   onImportCalendar,
-  windows = [],
+  onTaskMove,
+  movesDisabled,
+  isTaskMoveBlocked,
+  variant = 'today',
+  freeWindows,
 }: DailyTimelineProps) {
+  const calendar = variant === 'calendar'
   const now = useTimelineClock(fixedNow)
   const [showCompleted, setShowCompleted] = useState(false)
   const id = useId()
+  const { scaleRef, drag, drop, announcement, canMove, ...movement } = useTimelineDrag({
+    day,
+    now,
+    onMove: onTaskMove,
+    disabled: movesDisabled,
+    isBlocked: isTaskMoveBlocked,
+  })
   let timeline: ReturnType<typeof buildTimeline>
   try {
-    timeline = buildTimeline(day, showCompleted, now)
-    if (!day.tasks.length && !day.slots.some((slot) => slot.kind === 'history'))
+    timeline = buildTimeline(day, calendar || showCompleted, now)
+    if (!calendar && !day.tasks.length && !day.slots.some((slot) => slot.kind === 'history'))
       timeline = buildTimeline({ ...day, slots: [] }, showCompleted, now)
   } catch (error) {
     return (
@@ -102,6 +120,10 @@ function TimelineContent({
   )
   const firstCompleted = timeline.completed[0]
   const lastCompleted = timeline.completed.at(-1)
+  const collapsedTaskIds = new Set(timeline.completed.map(({ task }) => task?.id))
+  const otherCompleted = day.tasks.filter(
+    (task) => task.status === 'done' && !collapsedTaskIds.has(task.id),
+  )
   const openTask = (task: Task) => onTaskSelect?.(task)
 
   return (
@@ -137,18 +159,18 @@ function TimelineContent({
           </div>
         ) : null}
       </header>
-      {!day.tasks.length ? null : firstCompleted && lastCompleted ? (
+      {calendar || !day.tasks.length ? null : completedCount > 0 ? (
         <button
           className={styles.completed}
           type="button"
           aria-expanded={showCompleted}
-          aria-controls={`${id}-scale`}
+          aria-controls={`${id}-scale ${id}-completed`}
           onClick={() => setShowCompleted((current) => !current)}
         >
           <CheckIcon size={16} />
           <span>
             {completedLabel}
-            {timeline.completed.length === completedCount
+            {firstCompleted && lastCompleted && timeline.completed.length === completedCount
               ? ` · ${range(firstCompleted.start, lastCompleted.end)}`
               : ''}
           </span>
@@ -162,30 +184,69 @@ function TimelineContent({
           <span>{completedLabel}</span>
         </div>
       )}
-      <div id={`${id}-scale`} className={styles.scale} style={{ height: timeline.height + 24 }}>
-        <div className={styles.rail} aria-hidden="true" style={{ height: timeline.height }}>
-          {!day.tasks.length
-            ? windows.map((window, index) => (
-                <span
-                  key={index}
-                  className={styles.railSegment}
-                  data-type={window.type}
-                  style={{
-                    top: timeline.position(window.start),
-                    height: timeline.position(window.end) - timeline.position(window.start),
-                  }}
-                />
-              ))
-            : null}
-          {timeline.rows.map(({ slot, task, top, height }) => (
-            <span
-              key={slot.id}
-              className={styles.railSegment}
-              data-type={task?.type ?? (slot.kind === 'lunch' ? 'routine' : 'rest')}
-              style={{ top, height }}
-            />
+      {!calendar && completedCount > 0 ? (
+        <ul
+          id={`${id}-completed`}
+          className={styles.completedList}
+          hidden={!showCompleted}
+          aria-label="Выполненные задачи"
+        >
+          {otherCompleted.map((task) => (
+            <li key={task.id}>
+              <CheckIcon size={14} />
+              {onTaskSelect ? (
+                <button
+                  type="button"
+                  onClick={() => openTask(task)}
+                  aria-haspopup="dialog"
+                  data-task-details-trigger
+                >
+                  {task.title}
+                </button>
+              ) : (
+                <span>{task.title}</span>
+              )}
+            </li>
           ))}
-        </div>
+        </ul>
+      ) : null}
+      {onTaskMove ? (
+        <p
+          id={`${id}-drag-help`}
+          className={drag?.active && drop ? styles.dragHelp : 'visually-hidden'}
+          role="status"
+          aria-live="polite"
+        >
+          {drag?.active && drop
+            ? `${range(drop.start, drop.start + drag.task.duration_min * 60_000)}. ${drop.error ?? 'Отпустите или нажмите Enter, чтобы закрепить время.'}`
+            : announcement}
+        </p>
+      ) : null}
+      {onTaskMove ? (
+        <p id={`${id}-drag-keys`} className="visually-hidden">
+          На ручке нажмите пробел или Enter, измените время стрелками вверх и вниз, затем нажмите
+          Enter для сохранения. Shift со стрелкой — 15 минут. Escape — отмена.
+        </p>
+      ) : null}
+      <div
+        ref={scaleRef}
+        onClickCapture={(event) => movement.onClickCapture(event)}
+        id={`${id}-scale`}
+        className={styles.scale}
+        style={{ height: timeline.height + 24 }}
+      >
+        {timeline.rows.length ? (
+          <div className={styles.rail} aria-hidden="true" style={{ height: timeline.height }}>
+            {timeline.rows.map(({ slot, task, top, height }) => (
+              <span
+                key={slot.id}
+                className={styles.railSegment}
+                data-type={task?.type ?? (slot.kind === 'lunch' ? 'routine' : 'rest')}
+                style={{ top, height }}
+              />
+            ))}
+          </div>
+        ) : null}
         {timeline.ticks.map((tick) => (
           <div key={tick.at} className={styles.tick} style={{ top: tick.top }} aria-hidden="true">
             <span
@@ -205,7 +266,9 @@ function TimelineContent({
             className={styles.outside}
             style={{ top: 0, height: timeline.position(timeline.workStart) }}
           >
-            До рабочего окна · {clock(timeline.workStart)}
+            {timeline.position(timeline.workStart) >= 32
+              ? `До рабочего окна · ${clock(timeline.workStart)}`
+              : null}
           </div>
         ) : null}
         {timeline.end > timeline.workEnd ? (
@@ -216,22 +279,33 @@ function TimelineContent({
               height: timeline.position(timeline.end) - timeline.position(timeline.workEnd),
             }}
           >
-            Вне рабочего окна · после {clock(timeline.workEnd)}
+            {timeline.position(timeline.end) - timeline.position(timeline.workEnd) >= 32
+              ? `Вне рабочего окна · после ${clock(timeline.workEnd)}`
+              : null}
           </div>
         ) : null}
-        {!empty
-          ? timeline.gaps.map((gap) => {
+        {calendar || !empty
+          ? (freeWindows
+              ? freeWindows.map((window) => ({
+                  start: Date.parse(window.start_at),
+                  end: Date.parse(window.end_at),
+                }))
+              : timeline.gaps
+            ).map((gap) => {
               const label = `Свободно ${range(gap.start, gap.end)} · ${timelineDuration((gap.end - gap.start) / 60_000)}`
               const content = (
                 <>
-                  <PlusIcon size={16} />
+                  {calendar ? <ClockIcon size={16} /> : <PlusIcon size={16} />}
                   <span>{label}</span>
                 </>
               )
+              const height = timeline.position(gap.end) - timeline.position(gap.start)
+              const inset = Math.min(2, height / 4)
               const style = {
-                top: timeline.position(gap.start) + 2,
-                height: timeline.position(gap.end) - timeline.position(gap.start) - 4,
+                top: timeline.position(gap.start) + inset,
+                height: height - inset * 2,
               }
+              const short = style.height < 28
               return onCreateTask ? (
                 <button
                   key={gap.start}
@@ -239,12 +313,22 @@ function TimelineContent({
                   className={styles.free}
                   style={style}
                   aria-label={`Добавить задачу: ${label}`}
+                  data-size={short ? 'tiny' : style.height < 44 ? 'compact' : undefined}
+                  title={label}
                   onClick={() => onCreateTask(day.date, clock(gap.start))}
                 >
                   {content}
                 </button>
               ) : (
-                <div key={gap.start} className={styles.free} style={style}>
+                <div
+                  key={gap.start}
+                  className={styles.free}
+                  style={style}
+                  role="note"
+                  aria-label={label}
+                  data-size={short ? 'tiny' : style.height < 44 ? 'compact' : undefined}
+                  title={label}
+                >
                   {content}
                 </div>
               )
@@ -252,6 +336,10 @@ function TimelineContent({
           : null}
         <ol className={styles.slots} aria-label="Интервалы расписания">
           {timeline.rows.map(({ slot, task, start, end, duration, top, height }) => {
+            const movable = task && canMove(task)
+            const dragging = drag?.active && drag.slotId === slot.id
+            const shownStart = dragging ? drop!.start : start
+            const shownEnd = dragging ? shownStart + task!.duration_min * 60_000 : end
             const label = task
               ? task.title
               : SYSTEM_SLOT_LABELS[slot.kind as keyof typeof SYSTEM_SLOT_LABELS]
@@ -283,7 +371,8 @@ function TimelineContent({
                 <div className={styles.cardContent}>
                   <span className={styles.cardTitle}>{label}</span>
                   <span className={styles.cardMeta}>
-                    {range(start, end)} · {timelineDuration(duration)}
+                    {range(shownStart, shownEnd)} ·{' '}
+                    {timelineDuration(dragging ? task!.duration_min : duration)}
                     <span className={styles.cardType}>
                       {' '}
                       ·{' '}
@@ -298,7 +387,11 @@ function TimelineContent({
                   </span>
                 </div>
                 {slot.kind !== 'lunch' ? <Marker size={14} /> : null}
-                {task && task.status !== 'done' && task.status !== 'skipped' ? (
+                {!calendar &&
+                !onTaskMove &&
+                task &&
+                task.status !== 'done' &&
+                task.status !== 'skipped' ? (
                   <span className={styles.dragHint} aria-hidden="true">
                     <GripVerticalIcon size={16} />
                   </span>
@@ -309,7 +402,16 @@ function TimelineContent({
               <li
                 key={slot.id}
                 className={styles.slot}
-                style={{ top, height }}
+                style={{
+                  top: dragging ? timeline.position(drop!.start) : top,
+                  height: dragging ? drag!.task.duration_min * TIMELINE_PIXELS_PER_MINUTE : height,
+                }}
+                data-movable={movable || undefined}
+                data-dragging={dragging || undefined}
+                data-drag-peer={
+                  (!!drag?.active && task?.id === drag.task.id && !dragging) || undefined
+                }
+                data-drop-invalid={(dragging && !!drop?.error) || undefined}
                 data-slot-id={slot.id}
                 data-kind={slot.kind}
                 data-type={type}
@@ -333,9 +435,15 @@ function TimelineContent({
                     title={accessible}
                     data-task-edit-trigger
                     data-task-details-trigger
+                    data-calendar-task={calendar ? task.id : undefined}
                     aria-haspopup="dialog"
                     aria-expanded={task.id === selectedTaskId}
                     onClick={() => openTask(task)}
+                    onPointerDown={(event) =>
+                      movement.pointerDown(event, task, slot.id, start, timeline.start)
+                    }
+                    onDragStart={(event) => event.preventDefault()}
+                    onLostPointerCapture={(event) => movement.lostPointerCapture(event.pointerId)}
                   >
                     {content}
                   </button>
@@ -344,11 +452,32 @@ function TimelineContent({
                     {content}
                   </article>
                 )}
+                {movable ? (
+                  <button
+                    type="button"
+                    className={styles.dragHandle}
+                    aria-label={`Перетащить задачу «${task.title}»`}
+                    aria-describedby={`${id}-drag-help ${id}-drag-keys`}
+                    aria-pressed={!!dragging}
+                    data-timeline-drag-task={task.id}
+                    onPointerDown={(event) =>
+                      movement.pointerDown(event, task, slot.id, start, timeline.start, true)
+                    }
+                    onKeyDown={(event) =>
+                      movement.keyDown(event, task, slot.id, start, timeline.start)
+                    }
+                    onClick={(event) => event.preventDefault()}
+                    onBlur={movement.blurHandle}
+                    onLostPointerCapture={(event) => movement.lostPointerCapture(event.pointerId)}
+                  >
+                    <GripVerticalIcon size={16} />
+                  </button>
+                ) : null}
               </li>
             )
           })}
         </ol>
-        {empty ? (
+        {empty && !calendar ? (
           <div
             className={styles.empty}
             role="status"

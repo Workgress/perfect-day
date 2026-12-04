@@ -9,6 +9,7 @@ import { deleteTask, getTask } from '@/shared/api/tasks'
 import type { Task } from '@/shared/model/task'
 import { Button } from '@/shared/ui/button/Button'
 import { FormMessage } from '@/shared/ui/form-field/FormField'
+import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
 import { useSessionStore } from '@/stores/session'
 import { SavedTaskEditor } from './SavedTaskEditor'
 import { TaskDetailsPanel } from './TaskDetailsPanel'
@@ -170,7 +171,7 @@ function TaskContent({
             <Button onClick={() => void query.refetch()}>Повторить загрузку</Button>
           </>
         ) : (
-          <p role="status">Загружаем задачу…</p>
+          <LoadingState label="Загружаем задачу…" />
         )}
       </TaskDialog>
     )

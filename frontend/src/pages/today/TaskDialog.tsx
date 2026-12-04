@@ -6,7 +6,7 @@ import styles from './NewTaskPage.module.css'
 
 type TaskDialogProps = {
   title: string
-  description: string
+  description?: string
   onClose: () => void
   children: ReactNode
   returnFocusSelector?: string
@@ -34,7 +34,7 @@ export function TaskDialog({
       ref={dialogRef}
       aria-modal="true"
       aria-labelledby={titleId}
-      aria-describedby={descriptionId}
+      aria-describedby={description ? descriptionId : undefined}
       className={styles.dialog}
       onKeyDown={onKeyDown}
       onCancel={(event) => {
@@ -63,9 +63,11 @@ export function TaskDialog({
             <h2 id={titleId} className={styles.title}>
               {title}
             </h2>
-            <p id={descriptionId} className={styles.description}>
-              {description}
-            </p>
+            {description ? (
+              <p id={descriptionId} className={styles.description}>
+                {description}
+              </p>
+            ) : null}
           </div>
           <Button
             variant="ghost"

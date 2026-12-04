@@ -8,6 +8,34 @@ const now = new Date('2026-11-11T04:42:00Z')
 const normal = DAILY_SCHEDULE_FIXTURES.normal
 
 describe('daily timeline', () => {
+  it('keeps a one-minute free interval within its actual time boundaries in calendar mode', () => {
+    render(
+      <DailyTimeline
+        day={normal}
+        now={now}
+        variant="calendar"
+        freeWindows={[{ start_at: '2026-11-11T04:30:00Z', end_at: '2026-11-11T04:31:00Z' }]}
+      />,
+    )
+    const gap = screen.getByRole('note', { name: 'Свободно 09:30–09:31 · 1 мин' })
+    expect(parseFloat(gap.style.height)).toBeGreaterThan(0)
+    expect(parseFloat(gap.style.top) + parseFloat(gap.style.height)).toBeLessThanOrEqual(109.2)
+    expect(screen.getByRole('article', { name: /^Разобрать почту/ })).toBeVisible()
+  })
+  it('omits the outside-window caption when there is too little space before the first task', () => {
+    const day = structuredClone(normal)
+    day.work_start = '13:00:00'
+    day.slots = [
+      { ...day.slots[2], start_at: '2026-11-11T08:00:00Z', end_at: '2026-11-11T09:00:00Z' },
+    ]
+    render(<DailyTimeline day={day} now={new Date('2026-11-11T07:40:00Z')} onTaskMove={vi.fn()} />)
+    expect(screen.queryByText(/До рабочего окна/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Перетаскивание закрепляет/)).not.toBeInTheDocument()
+    expect(screen.getByRole('article', { name: /^Подготовка к экзамену/ })).toHaveTextContent(
+      '13:00–14:00',
+    )
+  })
+
   it('keeps a deleted historical interval visible when no current tasks remain', () => {
     const slot = normal.slots[0]
     render(
@@ -40,11 +68,21 @@ describe('daily timeline', () => {
     })
   })
 
-  it('counts completed tasks without slots in the summary', () => {
+  it('reveals completed tasks without slots and opens their details', async () => {
     const day = structuredClone(normal)
     day.slots = []
-    render(<DailyTimeline day={day} now={now} />)
-    expect(screen.getByText('2 задачи выполнены')).toBeInTheDocument()
+    const select = vi.fn()
+    render(<DailyTimeline day={day} now={now} onTaskSelect={select} />)
+    const summary = screen.getByRole('button', { name: /2 задачи выполнены/ })
+    expect(screen.queryByRole('list', { name: 'Выполненные задачи' })).not.toBeInTheDocument()
+    await userEvent.click(summary)
+    const list = screen.getByRole('list', { name: 'Выполненные задачи' })
+    const completed = day.tasks.filter((task) => task.status === 'done')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(completed.length)
+    await userEvent.click(within(list).getByRole('button', { name: completed[0].title }))
+    expect(select).toHaveBeenCalledWith(completed[0])
+    await userEvent.click(summary)
+    expect(screen.queryByRole('list', { name: 'Выполненные задачи' })).not.toBeInTheDocument()
   })
 
   it('shows four distinct task types and separates breaks, lunch and rest', () => {
@@ -102,6 +140,7 @@ describe('daily timeline', () => {
     expect(screen.getByText('08:00')).toBeInTheDocument()
     expect(screen.getByText('18:00')).toBeInTheDocument()
     expect(container.querySelectorAll('[data-slot-id]')).toHaveLength(0)
+    expect(container.querySelector('[aria-hidden="true"][style*="height"]')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Добавить задачу' }))
     expect(create).toHaveBeenCalledWith('2026-11-11')
   })
