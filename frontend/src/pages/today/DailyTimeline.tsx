@@ -435,6 +435,7 @@ function TimelineContent({
                     title={accessible}
                     data-task-edit-trigger
                     data-task-details-trigger
+                    data-calendar-task={calendar ? task.id : undefined}
                     aria-haspopup="dialog"
                     aria-expanded={task.id === selectedTaskId}
                     onClick={() => openTask(task)}

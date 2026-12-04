@@ -19,7 +19,7 @@ describe('calendar date controls', () => {
     renderCalendar('/calendar?date=2026-12-31&view=month')
     expect(screen.getByRole('radio', { name: 'Месяц' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByLabelText('Выбрать дату')).toHaveValue('2026-12-31')
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('декабрь 2026')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('декабрь 2026')
     expect(screen.getByRole('button', { name: /31 декабря 2026/ }).closest('li')).toHaveAttribute(
       'data-selected',
       'true',

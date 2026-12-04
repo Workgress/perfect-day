@@ -1,0 +1,88 @@
+import { localDateTime } from '@/shared/lib/dateTime'
+import type { CalendarDay, CalendarInterval } from '@/shared/model/calendar'
+import { calendarDateLabel, calendarPeriodLabel } from './calendarNavigation'
+
+export const WEEK_PIXELS_PER_MINUTE = 72 / 60
+export function clockMinutes(clock: string) {
+  const [hours, minutes] = clock.split(':').map(Number)
+  return hours * 60 + minutes
+}
+export function weekMinute(at: string, date: string, timezone: string) {
+  const local = localDateTime(new Date(at), timezone)
+  const days = (Date.parse(local.slice(0, 10)) - Date.parse(date)) / 86_400_000
+  return days * 1440 + clockMinutes(local.slice(11))
+}
+export function weekIntervalBounds(interval: CalendarInterval, date: string, timezone: string) {
+  const start = weekMinute(interval.start_at, date, timezone)
+  const end = weekMinute(interval.end_at, date, timezone)
+  return {
+    start,
+    end:
+      end > start
+        ? end
+        : start + (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / 60_000,
+  }
+}
+export function weekTimeRange(
+  days: (CalendarDay | undefined)[],
+  workStart = '08:00',
+  workEnd = '18:00',
+) {
+  const intervals = days.flatMap((day) =>
+    day?.status === 'saved'
+      ? [...day.schedule.slots, ...day.free_windows].map((interval) =>
+          weekIntervalBounds(interval, day.date, day.timezone),
+        )
+      : [],
+  )
+  const start = Math.max(
+    0,
+    Math.floor(
+      Math.min(480, clockMinutes(workStart), ...intervals.map((interval) => interval.start)) / 60,
+    ) * 60,
+  )
+  const end = Math.min(
+    1440,
+    Math.ceil(
+      Math.max(1140, clockMinutes(workEnd) + 60, ...intervals.map((interval) => interval.end)) / 60,
+    ) * 60,
+  )
+  return {
+    start,
+    end,
+    height: (end - start) * WEEK_PIXELS_PER_MINUTE,
+    ticks: Array.from({ length: (end - start) / 60 + 1 }, (_, index) => start + index * 60),
+  }
+}
+export function weekIntervalStyle(
+  interval: CalendarInterval,
+  date: string,
+  timezone: string,
+  start: number,
+) {
+  const bounds = weekIntervalBounds(interval, date, timezone)
+  const duration = bounds.end - bounds.start
+  return {
+    duration: (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / 60_000,
+    top: (bounds.start - start) * WEEK_PIXELS_PER_MINUTE + 2,
+    height: Math.max(2, duration * WEEK_PIXELS_PER_MINUTE - 4),
+  }
+}
+export function decimalHours(minutes: number) {
+  return `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(minutes / 60)} ч`
+}
+export function calendarWeekNumber(date: string) {
+  const thursday = new Date(`${date}T00:00:00Z`)
+  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7))
+  const start = Date.parse(`${String(thursday.getUTCFullYear()).padStart(4, '0')}-01-01T00:00:00Z`)
+  return Math.ceil(((thursday.getTime() - start) / 86_400_000 + 1) / 7)
+}
+export function calendarWeekTitle(dates: string[], selectedDate: string) {
+  const from = dates[0],
+    to = dates.at(-1)!
+  if (from.slice(0, 7) === to.slice(0, 7))
+    return `${Number(from.slice(8))}–${calendarDateLabel(to, { day: 'numeric', month: 'long' })}`
+  if (from.slice(0, 4) === to.slice(0, 4))
+    return `${calendarDateLabel(from, { day: 'numeric', month: 'long' })} – ${calendarDateLabel(to, { day: 'numeric', month: 'long' })}`
+  return calendarPeriodLabel(selectedDate, 'week')
+}

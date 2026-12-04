@@ -13,9 +13,35 @@ const dates = calendarDates('2026-11-11', 'month')
 const column = (day: number) =>
   screen.getByRole('button', { name: new RegExp(`Открыть день: .* ${day} ноября`) }).closest('li')!
 
-function api(options: { failure?: boolean; missing?: boolean; reference?: boolean } = {}) {
+function api(
+  options: {
+    failure?: boolean
+    missing?: boolean
+    reference?: boolean
+    criticalDate?: string
+  } = {},
+) {
+  const criticalDate = options.criticalDate ?? '2026-11-11'
   const request = vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input))
+    if (url.pathname.endsWith('/critical-days'))
+      return Response.json({
+        timezone: 'Asia/Yekaterinburg',
+        algorithm_version: 'test',
+        start: url.searchParams.get('from'),
+        end: url.searchParams.get('to'),
+        days: [
+          {
+            date: criticalDate,
+            level: 1,
+            kind: 'single',
+            crossings: [{ cycle: 'emotional', at: `${criticalDate}T12:00:00+05:00` }],
+          },
+        ].filter(
+          (day) =>
+            day.date >= url.searchParams.get('from')! && day.date <= url.searchParams.get('to')!,
+        ),
+      })
     if (options.failure)
       return Response.json(
         { error: { code: 'INTERNAL_ERROR', message: 'Сервис недоступен' } },
@@ -72,7 +98,7 @@ function renderMonth() {
   )
 }
 
-describe('calendar month view', () => {
+describe('compact calendar month', () => {
   beforeEach(() => {
     useSessionStore.getState().signIn({
       accessToken: 'month-test',
@@ -86,19 +112,22 @@ describe('calendar month view', () => {
     })
     useSessionStore.setState({ timezone: 'Asia/Yekaterinburg' })
   })
-  it('renders full weeks, three task previews and occupancy from saved plans', async () => {
+  it('renders only the current month with task and zero-crossing indicators', async () => {
     const request = api()
     renderMonth()
-    expect(await screen.findByRole('meter', { name: /Занятость: .*11 ноября/ })).toHaveAttribute(
-      'aria-valuenow',
-      '75',
-    )
+    const day = await screen.findByRole('button', {
+      name: /11 ноября.*Есть задачи: 7.*эмоциональный цикл/,
+    })
+    expect(day).toHaveAttribute('aria-current', 'date')
+    expect(day.closest('li')).toHaveAttribute('data-selected', 'true')
     const grid = screen.getByRole('list', { name: 'Месячный календарь' })
     expect(grid.children).toHaveLength(42)
-    expect(within(column(11)).getByRole('list').children).toHaveLength(3)
-    expect(screen.getByRole('button', { current: 'date' })).toHaveAccessibleName(/11 ноября/)
-    expect(screen.getByLabelText('Занятость месяца')).toHaveTextContent('Занято задачами 78 ч')
-    expect(screen.getByLabelText('Занятость месяца')).toHaveTextContent('Свободно 62 ч')
+    expect(within(grid).getAllByRole('button')).toHaveLength(30)
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Подготовка к экзамену/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Обозначения календаря')).toHaveTextContent(
+      'Есть задачиОтметка у нуля',
+    )
     expect(
       request.mock.calls.filter(([url]) => String(url).includes('/schedule/period')),
     ).toHaveLength(1)
@@ -106,85 +135,82 @@ describe('calendar month view', () => {
       request.mock.calls.filter(([url]) => new URL(String(url)).pathname.endsWith('/tasks')),
     ).toHaveLength(2)
   })
-  it('reveals all overflow tasks and closes the panel with Escape while restoring focus', async () => {
+  it('leaves days without tasks muted, without adding empty-state boxes', async () => {
     api()
     renderMonth()
-    const more = await screen.findByRole('button', { name: /Показать все задачи: .*11 ноября/ })
-    await userEvent.click(more)
-    expect(more).toHaveAttribute('aria-expanded', 'true')
-    const panel = screen.getByRole('region', { name: 'Все задачи: 11 ноября 2026 г.' })
-    expect(within(panel).getAllByRole('listitem')).toHaveLength(7)
-    expect(within(panel).getByText(/Подготовить концепцию презентации/)).toBeVisible()
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: /Все задачи: 11 ноября/ })).not.toBeInTheDocument()
-    expect(more).toHaveFocus()
-    expect(more).toHaveAttribute('aria-expanded', 'false')
+    await screen.findByRole('button', { name: /11 ноября.*Есть задачи: 7/ })
+    expect(within(column(10)).getByRole('button')).toHaveAttribute('data-muted', 'true')
+    expect(within(column(12)).getByRole('button')).toHaveAttribute('data-muted', 'true')
+    expect(screen.queryByText('Нет плана')).not.toBeInTheDocument()
+    expect(screen.queryByText('Нет задач')).not.toBeInTheDocument()
   })
-  it('distinguishes an empty saved day from a missing plan', async () => {
-    api()
+  it('marks a zero crossing even when the day has no tasks', async () => {
+    api({ criticalDate: '2026-11-12' })
     renderMonth()
-    await screen.findByRole('meter', { name: /Занятость: .*11 ноября/ })
-    expect(within(column(10)).getByText('Нет плана')).toBeVisible()
-    expect(within(column(10)).queryByRole('meter')).not.toBeInTheDocument()
-    expect(within(column(12)).getByRole('meter')).toHaveAttribute('aria-valuenow', '0')
-    expect(within(column(12)).getByText('Нет задач')).toBeVisible()
+    const day = await screen.findByRole('button', {
+      name: /12 ноября.*Нет задач.*эмоциональный цикл/,
+    })
+    expect(day).not.toHaveAttribute('data-muted', 'true')
   })
-  it('opens the day from the expanded list and returns to the month through history', async () => {
+  it('opens a selected day and returns to the month through browser history', async () => {
     api()
     const router = createMemoryRouter([{ path: '/calendar', element: <CalendarPage /> }], {
       initialEntries: ['/calendar?date=2026-11-11&view=month&source=link#calendar'],
     })
     renderWithProviders(<RouterProvider router={router} />)
-    await userEvent.click(
-      await screen.findByRole('button', { name: /Показать все задачи: .*11 ноября/ }),
-    )
-    await userEvent.click(
-      within(screen.getByRole('region', { name: /Все задачи: 11 ноября/ })).getByRole('button', {
-        name: 'Открыть день',
-      }),
-    )
+    const day = await screen.findByRole('button', {
+      name: /Открыть день: .*11 ноября.*Есть задачи: 7/,
+    })
+    day.focus()
+    await userEvent.keyboard('{Enter}')
     expect(new URLSearchParams(router.state.location.search).get('view')).toBe('day')
     expect(new URLSearchParams(router.state.location.search).get('source')).toBe('link')
     expect(router.state.location.hash).toBe('#calendar')
-    expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /^Подготовка к экзамену/ })).toBeVisible()
+    expect(
+      await screen.findByRole('link', { name: /Отметка у нуля · эмоциональный цикл/ }),
+    ).toHaveAttribute('href', '/biorhythms?period=week&date=2026-11-11')
     await act(() => router.navigate(-1))
     expect(await screen.findByRole('list', { name: 'Месячный календарь' })).toBeVisible()
   })
-  it('opens an adjacent month date and switches months without stale previews', async () => {
+  it('switches months without retaining previous task and critical markers', async () => {
     api()
     const router = createMemoryRouter([{ path: '/calendar', element: <CalendarPage /> }], {
       initialEntries: ['/calendar?date=2026-11-11&view=month'],
     })
     renderWithProviders(<RouterProvider router={router} />)
-    await screen.findByRole('meter', { name: /Занятость: .*11 ноября/ })
+    await screen.findByRole('button', { name: /11 ноября.*эмоциональный цикл/ })
     await userEvent.click(screen.getByRole('button', { name: 'Следующий месяц' }))
+    expect(screen.queryByRole('button', { name: /11 ноября/ })).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: /Показать все задачи: .*11 ноября/ }),
-    ).not.toBeInTheDocument()
-    await screen.findByRole('meter', { name: /Занятость: .*11 декабря/ })
-    await userEvent.click(screen.getByRole('button', { name: /Открыть день: .*30 ноября/ }))
-    expect(new URLSearchParams(router.state.location.search).get('date')).toBe('2026-11-30')
-    expect(new URLSearchParams(router.state.location.search).get('view')).toBe('day')
+      await screen.findByRole('button', { name: /11 декабря.*Есть задачи: 7/ }),
+    ).not.toHaveAccessibleName(/эмоциональный цикл/)
   })
-  it('retries loading after an API error', async () => {
+  it('retries calendar errors without pretending tasks are absent', async () => {
     api({ failure: true })
     renderMonth()
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить месяц')
+    expect(screen.getByRole('button', { name: /Открыть день: .*11 ноября/ })).toHaveAccessibleName(
+      /Задачи не загружены/,
+    )
     api()
     await userEvent.click(screen.getByRole('button', { name: 'Повторить загрузку месяца' }))
-    expect(await screen.findByRole('meter', { name: /Занятость: .*11 ноября/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /11 ноября.*Есть задачи: 7/ })).toBeVisible()
   })
-  it('does not invent occupancy for an unsaved month', async () => {
+  it('keeps task dots when no schedule has been saved', async () => {
     api({ missing: true })
     renderMonth()
-    await screen.findByLabelText('Занятость месяца')
+    expect(await screen.findByRole('button', { name: /11 ноября.*Есть задачи: 7/ })).toBeVisible()
     expect(screen.queryByRole('meter')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Занятость месяца')).toHaveTextContent('Дней без плана: 30')
   })
-  it('includes referenced tasks absent from the period list', async () => {
-    api({ reference: true })
+  it('includes tasks referenced by the schedule but absent from the period list', async () => {
+    const request = api({ reference: true })
     renderMonth()
-    const list = await within(column(11)).findByRole('list')
-    expect(await within(list).findByRole('listitem', { name: /Разобрать почту/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /11 ноября.*Есть задачи: 7/ })).toBeVisible()
+    expect(
+      request.mock.calls.some(([url]) =>
+        String(url).endsWith(calendarWeekDayFixture('2026-11-11').tasks[0].id),
+      ),
+    ).toBe(true)
   })
 })

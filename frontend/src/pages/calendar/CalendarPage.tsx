@@ -1,18 +1,13 @@
-import { useEffect, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Outlet, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router'
+import { calendarTaskPath, paths } from '@/app/router/paths'
+import type { Task } from '@/shared/model/task'
 import { localDate } from '@/shared/lib/dateTime'
 import { useSessionStore } from '@/stores/session'
-import { Button } from '@/shared/ui/button/Button'
-import { ChevronLeftIcon, ChevronRightIcon } from '@/shared/ui/icon/icons'
-import { PageHeader } from '@/shared/ui/page-header/PageHeader'
-import * as Segment from '@/shared/ui/segment/Segment'
 import {
   CALENDAR_VIEWS,
-  MAX_CALENDAR_DATE,
-  MIN_CALENDAR_DATE,
   calendarDates,
-  calendarPeriodLabel,
-  shiftCalendarDate,
+  calendarDateLabel,
   validCalendarDate,
   type CalendarView,
 } from './calendarNavigation'
@@ -20,6 +15,8 @@ import styles from './CalendarPage.module.css'
 import { CalendarDayView } from './CalendarDayView'
 import { CalendarWeekView } from './CalendarWeekView'
 import { CalendarMonthView } from './CalendarMonthView'
+import { CalendarHeader } from './CalendarHeader'
+import { calendarWeekNumber, calendarWeekTitle, decimalHours } from './calendarWeekModel'
 
 export function CalendarPage() {
   const timezone = useSessionStore((state) => state.timezone)
@@ -27,20 +24,29 @@ export function CalendarPage() {
   const [params] = useSearchParams()
   const location = useLocation()
   const navigateTo = useNavigate()
+  const pageRef = useRef<HTMLDivElement>(null)
+  const restoreModeFocus = useRef(false)
+  const generation = useSessionStore((state) => state.generation)
+  const selectedTaskId = useMatch(`${paths.calendarTaskDetails}/*`)?.params.taskId
+  const openTask = (task: Task) =>
+    navigateTo(
+      { pathname: calendarTaskPath(task.id), search: location.search, hash: location.hash },
+      {
+        state: {
+          calendarTaskOrigin: {
+            generation,
+            returnTo: `${paths.calendar}${location.search}${location.hash}`,
+          },
+        },
+      },
+    )
   const today = localDate(now, timezone)
   const requestedDate = params.get('date')
   const requestedView = params.get('view')
   const date = validCalendarDate(requestedDate) ? requestedDate : today
   const view: CalendarView =
     CALENDAR_VIEWS.find((item) => item.value === requestedView)?.value ?? 'week'
-  const label = calendarPeriodLabel(date, view)
   const dates = calendarDates(date, view)
-  const previous = shiftCalendarDate(date, view, -1)
-  const next = shiftCalendarDate(date, view, 1)
-  const previousLabel =
-    view === 'day' ? 'Предыдущий день' : view === 'week' ? 'Предыдущая неделя' : 'Предыдущий месяц'
-  const nextLabel =
-    view === 'day' ? 'Следующий день' : view === 'week' ? 'Следующая неделя' : 'Следующий месяц'
 
   useEffect(() => {
     const update = () => setNow(new Date())
@@ -67,75 +73,52 @@ export function CalendarPage() {
     updated.set('view', selectedView)
     navigateTo({ search: updated.toString(), hash: location.hash })
   }
+  const changeView = (value: string) => {
+    restoreModeFocus.current = document.activeElement?.getAttribute('role') === 'radio'
+    navigate(date, value as CalendarView)
+  }
+  useLayoutEffect(() => {
+    if (!restoreModeFocus.current) return
+    restoreModeFocus.current = false
+    pageRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
+  }, [view])
+  const header = (plannedMinutes?: number) => (
+    <CalendarHeader
+      date={date}
+      view={view}
+      title={
+        view === 'week'
+          ? calendarWeekTitle(dates, date)
+          : view === 'day'
+            ? calendarDateLabel(date, { day: 'numeric', month: 'long' })
+            : `${calendarDateLabel(date, { month: 'long' })} ${Number(date.slice(0, 4))}`
+      }
+      eyebrow={
+        view === 'week'
+          ? `${calendarDateLabel(date, { month: 'long' })} ${Number(date.slice(0, 4))} · ${calendarWeekNumber(date)}-я неделя${plannedMinutes === undefined ? '' : ` · ${decimalHours(plannedMinutes)} в плане`}`
+          : 'Календарь'
+      }
+      onDateChange={(day) => navigate(day)}
+      onViewChange={changeView}
+      onToday={() => navigate(localDate(new Date(), timezone))}
+      onAddTask={() => navigateTo(paths.newTask)}
+    />
+  )
 
   return (
-    <div className={styles.page}>
+    <div ref={pageRef} className={styles.page} data-view={view}>
       <title>Календарь · Идеальный день</title>
-      <PageHeader title="Календарь">
-        <Segment.Root
-          aria-label="Режим календаря"
-          value={view}
-          onValueChange={(value) => navigate(date, value as CalendarView)}
-        >
-          {CALENDAR_VIEWS.map((item) => (
-            <Segment.Item key={item.value} value={item.value}>
-              {item.label}
-            </Segment.Item>
-          ))}
-        </Segment.Root>
-      </PageHeader>
+      {view !== 'week' ? header() : null}
       <section className={styles.calendar} aria-labelledby="calendar-period">
-        <div className={styles.toolbar}>
-          <div className={styles.period}>
-            <div className={styles.arrows}>
-              <Button
-                variant="secondary"
-                className={styles.arrow}
-                aria-label={previousLabel}
-                disabled={previous === date}
-                onClick={() => navigate(previous)}
-              >
-                <ChevronLeftIcon size={18} />
-              </Button>
-              <Button
-                variant="secondary"
-                className={styles.arrow}
-                aria-label={nextLabel}
-                disabled={next === date}
-                onClick={() => navigate(next)}
-              >
-                <ChevronRightIcon size={18} />
-              </Button>
-            </div>
-            <h2
-              id="calendar-period"
-              className={styles.periodLabel}
-              aria-live="polite"
-              aria-atomic="true"
-            >
-              {label}
-            </h2>
-          </div>
-          <div className={styles.dateActions}>
-            <Button variant="secondary" onClick={() => navigate(localDate(new Date(), timezone))}>
-              Сегодня
-            </Button>
-            <label className={styles.datePicker}>
-              <span className="visually-hidden">Выбрать дату</span>
-              <input
-                type="date"
-                min={MIN_CALENDAR_DATE}
-                max={MAX_CALENDAR_DATE}
-                value={date}
-                onChange={(event) => {
-                  if (validCalendarDate(event.target.value)) navigate(event.target.value)
-                }}
-              />
-            </label>
-          </div>
-        </div>
         {view === 'day' ? (
-          <CalendarDayView key={date} date={date} now={now} />
+          <CalendarDayView
+            key={date}
+            date={date}
+            now={now}
+            onTaskSelect={openTask}
+            selectedTaskId={selectedTaskId}
+            onToday={() => navigate(localDate(new Date(), timezone))}
+          />
         ) : view === 'week' ? (
           <CalendarWeekView
             key={dates[0]}
@@ -143,6 +126,10 @@ export function CalendarPage() {
             selectedDate={date}
             today={today}
             onDaySelect={(day) => navigate(day, 'day')}
+            onTaskSelect={openTask}
+            selectedTaskId={selectedTaskId}
+            now={now}
+            renderHeader={header}
           />
         ) : (
           <CalendarMonthView
@@ -153,8 +140,8 @@ export function CalendarPage() {
             onDaySelect={(day) => navigate(day, 'day')}
           />
         )}
-        <p className={styles.timezone}>Часовой пояс профиля: {timezone}</p>
       </section>
+      <Outlet />
     </div>
   )
 }

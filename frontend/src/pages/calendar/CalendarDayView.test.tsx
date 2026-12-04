@@ -82,17 +82,18 @@ function api(
 
 describe('calendar day schedule', () => {
   beforeEach(session)
-  it('renders all tasks, system blocks, server free windows and current time', async () => {
+  it('renders compact event rows, system blocks and current time without the former timeline', async () => {
     const { request } = api()
     renderWithProviders(<CalendarDayView date="2026-11-11" now={now} />)
     expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
     expect(screen.getByRole('article', { name: /^Разобрать почту/ })).toBeVisible()
     for (const label of ['Перерыв, прогулка', 'Обед', 'Отдых'])
       expect(screen.getByRole('article', { name: new RegExp(`^${label}`) })).toBeVisible()
-    expect(screen.getByRole('note', { name: 'Свободно 09:30–10:00 · 30 мин' })).toBeVisible()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Сейчас 09:42')).toBeVisible()
-    expect(screen.getByLabelText('Занятость дня')).toHaveTextContent('Занято задачами 6 ч')
-    expect(screen.getByLabelText('Занятость дня')).toHaveTextContent('Свободно 2 ч')
+    expect(screen.getByText('7 задач · 6 ч запланировано')).toBeVisible()
+    expect(screen.queryByLabelText('Занятость дня')).not.toBeInTheDocument()
+    expect(screen.queryByText('поставлено алгоритмом')).not.toBeInTheDocument()
     expect(request.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(
       true,
     )
@@ -100,7 +101,7 @@ describe('calendar day schedule', () => {
   it('distinguishes an empty saved day from a missing plan', async () => {
     api({ empty: true })
     renderWithProviders(<CalendarDayView date="2026-11-11" now={now} />)
-    expect(await screen.findByRole('note', { name: 'Свободно 08:00–18:00 · 10 ч' })).toBeVisible()
+    expect(await screen.findByText('На этот день нет запланированных событий')).toBeVisible()
     expect(screen.queryByText(/План на этот день ещё не сохранён/)).not.toBeInTheDocument()
     expect(screen.queryByRole('article')).not.toBeInTheDocument()
   })
@@ -108,7 +109,7 @@ describe('calendar day schedule', () => {
     api({ system: true })
     renderWithProviders(<CalendarDayView date="2026-11-11" now={now} />)
     expect(await screen.findByRole('article', { name: /^Обед/ })).toBeVisible()
-    expect(screen.getAllByRole('note')).toHaveLength(3)
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
   it('does not present a missing plan as free time', async () => {
     api({ missing: true })
@@ -131,16 +132,14 @@ describe('calendar day schedule', () => {
       initialEntries: ['/calendar?date=2026-11-11&view=day'],
     })
     renderWithProviders(<RouterProvider router={router} />)
-    expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /^Подготовка к экзамену/ })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Следующий день' }))
-    expect(
-      screen.queryByRole('article', { name: /^Подготовка к экзамену/ }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Подготовка к экзамену/ })).not.toBeInTheDocument()
     expect(await screen.findByText('План на этот день ещё не сохранён')).toBeVisible()
     expect(request.mock.calls.some(([input]) => String(input).includes('from=2026-11-12'))).toBe(
       true,
     )
     await act(() => router.navigate(-1))
-    expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /^Подготовка к экзамену/ })).toBeVisible()
   })
 })

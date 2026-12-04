@@ -1,56 +1,138 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Link } from 'react-router'
+import { paths } from '@/app/router/paths'
 import { apiError } from '@/shared/api/errors'
-import { TASK_TYPES } from '@/shared/model/task'
+import { useSessionStore } from '@/stores/session'
+import { localDate } from '@/shared/lib/dateTime'
+import { BIORHYTHM_CYCLES, type BiorhythmCycle } from '@/shared/model/biorhythm'
+import { TASK_TYPES, type Task } from '@/shared/model/task'
 import { Button } from '@/shared/ui/button/Button'
 import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
-import { CheckIcon, ClockIcon, CoffeeIcon, LockIcon, MoonIcon } from '@/shared/ui/icon/icons'
+import { CheckIcon, LockIcon, PlusIcon, SparklesIcon } from '@/shared/ui/icon/icons'
 import { SYSTEM_SLOT_LABELS, timelineClock, timelineDuration } from '@/pages/today/timelineModel'
+import { CalendarTaskButton } from './CalendarTaskButton'
 import { calendarDateLabel } from './calendarNavigation'
 import { useCalendarPeriod } from './useCalendarPeriod'
+import { useCalendarBiorhythms } from './useCalendarBiorhythms'
+import { calendarCriticalLabel, useCalendarCriticalDays } from './useCalendarCriticalDays'
+import {
+  clockMinutes,
+  decimalHours,
+  WEEK_PIXELS_PER_MINUTE,
+  weekIntervalStyle,
+  weekMinute,
+  weekTimeRange,
+} from './calendarWeekModel'
 import pageStyles from './CalendarPage.module.css'
 import styles from './CalendarWeekView.module.css'
+
+const CYCLES: BiorhythmCycle[] = ['physical', 'emotional', 'intellectual']
+const SHORT_CYCLES = { physical: 'Физ.', emotional: 'Эмоц.', intellectual: 'Интел.' }
+const TYPES = [
+  ['intellectual', 'Интеллектуальные'],
+  ['physical', 'Физические'],
+  ['creative', 'Творческие и общение'],
+  ['routine', 'Рутина'],
+  ['rest', 'Отдых'],
+]
 
 export function CalendarWeekView({
   dates,
   selectedDate,
   today,
   onDaySelect,
+  onTaskSelect,
+  selectedTaskId,
+  now: providedNow,
+  renderHeader,
 }: {
   dates: string[]
   selectedDate: string
   today: string
   onDaySelect: (date: string) => void
+  onTaskSelect?: (task: Task) => void
+  selectedTaskId?: string
+  now?: Date
+  renderHeader?: (minutes?: number) => ReactNode
 }) {
+  const [initialNow] = useState(() => new Date())
+  const now = providedNow ?? initialNow
   const state = useCalendarPeriod(dates)
+  const user = useSessionStore((state) => state.user)
+  const timezone = useSessionStore((state) => state.timezone)
+  const bio = useCalendarBiorhythms(dates[0], dates.at(-1)!)
+  const critical = useCalendarCriticalDays(dates[0], dates.at(-1)!)
+  const readings = new Map(
+    !bio.isError && !bio.isFetching
+      ? bio.data?.points.map((point) => [point.date, point.cycles])
+      : [],
+  )
+  const marks = new Map(
+    !critical.isError && !critical.isFetching
+      ? critical.data?.days.map((day) => [day.date, day])
+      : [],
+  )
+  const workStart = clockMinutes(user?.workStart ?? '08:00'),
+    workEnd = clockMinutes(user?.workEnd ?? '18:00')
+  const range = weekTimeRange(
+    state.days.map((day) => day.data),
+    user?.workStart,
+    user?.workEnd,
+  )
+  const currentTimezone = state.days.find((day) => day.date === today)?.data?.timezone ?? timezone
+  const currentMinute = weekMinute(now.toISOString(), today, currentTimezone)
+  const nowTop = (currentMinute - range.start) * WEEK_PIXELS_PER_MINUTE
+  const showNow =
+    dates.includes(today) &&
+    localDate(now, currentTimezone) === today &&
+    nowTop >= 0 &&
+    nowTop <= range.height
   const scrollRef = useRef<HTMLDivElement>(null)
   const from = dates[0]
   useEffect(() => {
     const scroll = scrollRef.current
     const selected = scroll?.querySelector<HTMLElement>('[data-selected="true"]')
-    if (scroll && selected)
+    if (scroll && selected && scroll.scrollWidth > scroll.clientWidth)
       scroll.scrollLeft +=
         selected.getBoundingClientRect().left -
         scroll.getBoundingClientRect().left -
         scroll.clientLeft -
-        (scroll.clientWidth < 600 ? 0 : (scroll.clientWidth - selected.clientWidth) / 2)
+        56 -
+        (scroll.clientWidth < 600 ? 0 : (scroll.clientWidth - 56 - selected.clientWidth) / 2)
   }, [from, selectedDate])
   return (
     <div className={styles.week}>
-      {state.data?.occupancy && !state.loading && !state.error ? (
-        <div className={pageStyles.occupancy} aria-label="Занятость недели">
-          <p>
-            Занято задачами <strong>{timelineDuration(state.data.occupancy.busy_min)}</strong>
-          </p>
-          <p>
-            Свободно <strong>{timelineDuration(state.data.occupancy.free_min)}</strong>
-          </p>
-          {state.data.missing_days ? <span>Дней без плана: {state.data.missing_days}</span> : null}
+      {renderHeader ? (
+        <div className={styles.header}>
+          {renderHeader(
+            !state.loading && !state.error ? state.data?.occupancy?.busy_min : undefined,
+          )}
         </div>
       ) : null}
-      <p className={styles.scrollHint}>
-        <span className={styles.swipeHint}>Листайте неделю по горизонтали. </span>
-        Нажмите на дату, чтобы открыть день.
-      </p>
+      <div className={styles.legend} aria-label="Обозначения недельного календаря">
+        <div className={styles.legendGroup}>
+          {TYPES.map(([type, label]) => (
+            <span key={type}>
+              <i className={styles.dot} data-type={type} aria-hidden="true" />
+              {label}
+            </span>
+          ))}
+        </div>
+        <div className={styles.legendGroup}>
+          <span>
+            <SparklesIcon size={14} />
+            Подобрано системой
+          </span>
+          <span>
+            <LockIcon size={14} />
+            Закреплено
+          </span>
+          <span>
+            <i className={styles.diamond} aria-hidden="true" />
+            Отметка у нуля
+          </span>
+        </div>
+      </div>
       <div
         ref={scrollRef}
         className={styles.scroll}
@@ -59,7 +141,32 @@ export function CalendarWeekView({
         aria-busy={state.loading}
         tabIndex={0}
       >
-        <div className={styles.grid}>
+        <div
+          className={styles.grid}
+          style={
+            {
+              '--week-height': `${range.height}px`,
+              '--work-start-y': `${Math.max(0, workStart - range.start) * WEEK_PIXELS_PER_MINUTE}px`,
+              '--work-end-y': `${Math.max(0, workEnd - range.start) * WEEK_PIXELS_PER_MINUTE}px`,
+            } as CSSProperties
+          }
+        >
+          <div className={styles.axis} aria-hidden="true">
+            <div className={styles.ticks}>
+              {range.ticks.map((minute) => (
+                <span
+                  key={minute}
+                  className={styles.tick}
+                  style={{ top: (minute - range.start) * WEEK_PIXELS_PER_MINUTE }}
+                >{`${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`}</span>
+              ))}
+              {showNow ? (
+                <span className={styles.nowLabel} style={{ top: nowTop }}>
+                  {timelineClock(now.getTime(), currentTimezone)}
+                </span>
+              ) : null}
+            </div>
+          </div>
           {state.days.map((day) => {
             const label = calendarDateLabel(day.date, {
               weekday: 'long',
@@ -67,7 +174,9 @@ export function CalendarWeekView({
               month: 'long',
               year: 'numeric',
             })
-            const data = day.data
+            const data = day.data,
+              cycles = readings.get(day.date),
+              mark = marks.get(day.date)
             const taskMap = new Map(day.tasks.map((task) => [task.id, task]))
             const placed = new Set(data?.schedule?.slots.map((slot) => slot.task_id))
             const unplaced = day.tasks.filter((task) => !placed.has(task.id))
@@ -87,6 +196,7 @@ export function CalendarWeekView({
                     })),
                   ].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
                 : []
+            const available = !state.loading && !state.error && !day.loading && !day.error
             return (
               <section
                 key={day.date}
@@ -95,118 +205,207 @@ export function CalendarWeekView({
                 data-today={day.date === today || undefined}
                 data-selected={day.date === selectedDate || undefined}
               >
-                <button
-                  type="button"
-                  className={styles.dayHeader}
-                  aria-label={`Открыть день: ${label}`}
-                  aria-current={day.date === today ? 'date' : undefined}
-                  onClick={() => onDaySelect(day.date)}
-                >
-                  <span>{calendarDateLabel(day.date, { weekday: 'short' })}</span>
-                  <strong>{Number(day.date.slice(8))}</strong>
-                  <span>
-                    {day.date === today
-                      ? 'Сегодня'
-                      : calendarDateLabel(day.date, { month: 'short' })}
-                  </span>
-                </button>
-                {state.loading ? (
-                  <p className={styles.message}>Загружаем…</p>
-                ) : state.error ? (
-                  <p className={styles.message}>Данные недоступны</p>
-                ) : day.loading ? (
-                  <LoadingState className={styles.loading} label="Загружаем задачи…" />
-                ) : day.error ? (
-                  <div className={styles.dayError} role="alert">
-                    <p>Не удалось загрузить задачи</p>
-                    <Button variant="ghost" size="s" onClick={() => void day.refresh()}>
-                      Повторить
-                    </Button>
+                <div className={styles.dayHeading}>
+                  <button
+                    type="button"
+                    className={styles.dayHeader}
+                    aria-label={`Открыть день: ${label}`}
+                    aria-current={day.date === today ? 'date' : undefined}
+                    onClick={() => onDaySelect(day.date)}
+                  >
+                    <span>{calendarDateLabel(day.date, { weekday: 'short' })}</span>
+                    <strong>{Number(day.date.slice(8))}</strong>
+                  </button>
+                  <div className={styles.cycles} aria-label={`Биоритмы: ${label}`}>
+                    {CYCLES.map((cycle) => (
+                      <span
+                        key={cycle}
+                        aria-label={`${BIORHYTHM_CYCLES[cycle].label}: ${cycles ? `${Math.round(cycles[cycle].percent)} %` : 'нет данных'}`}
+                      >
+                        <i className={styles.dot} data-type={cycle} aria-hidden="true" />
+                        {cycles
+                          ? `${Math.round(cycles[cycle].percent) > 0 ? '+' : ''}${Math.round(cycles[cycle].percent)}`
+                          : '—'}
+                      </span>
+                    ))}
                   </div>
-                ) : data?.status === 'missing' ? (
-                  <div className={styles.body}>
-                    <p className={styles.message}>План не сохранён</p>
-                    {day.tasks.length ? (
-                      <details className={styles.unplaced}>
-                        <summary>Задач: {day.tasks.length}</summary>
-                        <ul>
-                          {day.tasks.map((task) => (
-                            <li key={task.id}>{task.title}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    ) : null}
+                  <div
+                    className={styles.daySummary}
+                    aria-label={`Занятость: ${label}`}
+                    title={
+                      available && data?.status === 'saved'
+                        ? `Занято ${timelineDuration(data.occupancy.busy_min)}, свободно ${timelineDuration(data.occupancy.free_min)}. Время плана: ${data.timezone}`
+                        : 'План не сохранён'
+                    }
+                  >
+                    <span className={styles.track}>
+                      <i
+                        style={{
+                          width: `${available && data?.status === 'saved' ? (data.occupancy.load_factor ?? 0) * 100 : 0}%`,
+                        }}
+                      />
+                    </span>
+                    <span>
+                      {available && data?.status === 'saved'
+                        ? decimalHours(data.occupancy.busy_min)
+                        : '—'}
+                    </span>
                   </div>
-                ) : data?.status === 'saved' ? (
-                  <>
-                    <div className={styles.daySummary}>
-                      <span>Занято {timelineDuration(data.occupancy.busy_min)}</span>
-                      <span>Свободно {timelineDuration(data.occupancy.free_min)}</span>
-                      {data.timezone !== state.data?.timezone ? <span>{data.timezone}</span> : null}
+                  {mark ? (
+                    <Link
+                      className={styles.critical}
+                      title={calendarCriticalLabel(mark)}
+                      aria-label={`${calendarCriticalLabel(mark)}. ${label}`}
+                      to={`${paths.biorhythms}?period=week&date=${day.date}`}
+                    >
+                      <i className={styles.diamond} aria-hidden="true" />
+                      {mark.crossings.length === 1
+                        ? `${SHORT_CYCLES[mark.crossings[0].cycle]} цикл`
+                        : `${mark.level} цикла`}
+                    </Link>
+                  ) : null}
+                </div>
+                <div className={styles.body}>
+                  {state.loading ? (
+                    <p className={styles.message}>Загружаем…</p>
+                  ) : state.error ? (
+                    <p className={styles.message}>Данные недоступны</p>
+                  ) : day.loading ? (
+                    <LoadingState className={styles.loading} label="Загружаем задачи…" />
+                  ) : day.error ? (
+                    <div className={styles.dayError} role="alert">
+                      <p>Не удалось загрузить задачи</p>
+                      <Button variant="ghost" size="s" onClick={() => void day.refresh()}>
+                        Повторить
+                      </Button>
                     </div>
-                    <ol className={styles.intervals} aria-label={`Интервалы: ${label}`}>
-                      {rows.map((row) => {
-                        const title =
-                          row.kind === 'free'
-                            ? 'Свободно'
-                            : (row.task?.title ??
-                              SYSTEM_SLOT_LABELS[row.kind as keyof typeof SYSTEM_SLOT_LABELS])
-                        const time = `${timelineClock(Date.parse(row.start_at), data.timezone)}–${timelineClock(Date.parse(row.end_at), data.timezone)}`
-                        const duration = timelineDuration(
-                          (Date.parse(row.end_at) - Date.parse(row.start_at)) / 60_000,
-                        )
-                        const Marker =
-                          row.task?.status === 'done'
-                            ? CheckIcon
-                            : row.is_pinned
-                              ? LockIcon
-                              : row.kind === 'break'
-                                ? CoffeeIcon
-                                : row.kind === 'rest'
-                                  ? MoonIcon
-                                  : ClockIcon
-                        return (
-                          <li key={row.id}>
-                            <article
-                              className={styles.interval}
-                              data-kind={row.kind}
-                              data-type={row.task?.type ?? 'rest'}
-                              data-status={row.task?.status}
-                              aria-label={`${title}. ${time}. ${duration}.`}
-                              title={`${title}. ${time}. ${duration}.`}
+                  ) : data?.status === 'missing' ? (
+                    <p className={styles.message}>План не сохранён</p>
+                  ) : data?.status === 'saved' ? (
+                    <>
+                      <ol className={styles.intervals} aria-label={`Интервалы: ${label}`}>
+                        {rows.map((row) => {
+                          const title =
+                            row.kind === 'free'
+                              ? 'Свободно'
+                              : (row.task?.title ??
+                                SYSTEM_SLOT_LABELS[row.kind as keyof typeof SYSTEM_SLOT_LABELS])
+                          const time = `${timelineClock(Date.parse(row.start_at), data.timezone)}–${timelineClock(Date.parse(row.end_at), data.timezone)}`
+                          const geometry = weekIntervalStyle(
+                            row,
+                            day.date,
+                            data.timezone,
+                            range.start,
+                          )
+                          const duration = timelineDuration(geometry.duration)
+                          const Marker =
+                            row.task?.status === 'done'
+                              ? CheckIcon
+                              : row.is_pinned
+                                ? LockIcon
+                                : Date.parse(row.end_at) > now.getTime() &&
+                                    !row.task?.actual_start &&
+                                    row.kind !== 'lunch' &&
+                                    row.kind !== 'history'
+                                  ? SparklesIcon
+                                  : null
+                          const content =
+                            row.kind === 'free' ? (
+                              <>
+                                <PlusIcon size={14} />
+                                <span>
+                                  Свободно ·{' '}
+                                  {geometry.duration >= 60
+                                    ? decimalHours(geometry.duration)
+                                    : duration}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <div className={styles.content}>
+                                  <p className={styles.title}>{title}</p>
+                                  <span className={styles.time}>{time}</span>
+                                </div>
+                                {Marker ? <Marker size={12} /> : null}
+                              </>
+                            )
+                          const name = `${title}. ${time}. ${duration}.${row.task ? ` ${TASK_TYPES[row.task.type]}.` : ''}`
+                          return (
+                            <li
+                              key={row.id}
+                              className={styles.row}
+                              style={{ top: geometry.top, height: geometry.height }}
+                              data-size={
+                                geometry.duration < 20
+                                  ? 'tiny'
+                                  : geometry.duration <= 30
+                                    ? 'short'
+                                    : geometry.duration < 60
+                                      ? 'medium'
+                                      : 'normal'
+                              }
+                              data-week-start={row.start_at}
                             >
-                              <div className={styles.time}>
-                                <span>{time}</span>
-                                <Marker size={12} />
-                              </div>
-                              <p className={styles.title}>{title}</p>
-                              <span className={styles.meta}>
-                                {duration}
-                                {row.task ? ` · ${TASK_TYPES[row.task.type].toLowerCase()}` : ''}
-                              </span>
-                            </article>
-                          </li>
-                        )
-                      })}
-                    </ol>
-                    {!data.free_windows.length ? (
-                      <p className={styles.message}>
-                        {data.occupancy.capacity_min
-                          ? 'Нет свободных интервалов'
-                          : 'Нет доступных рабочих часов'}
-                      </p>
-                    ) : null}
-                    {unplaced.length ? (
-                      <details className={styles.unplaced}>
-                        <summary>Без интервала: {unplaced.length}</summary>
-                        <ul>
-                          {unplaced.map((task) => (
-                            <li key={task.id}>{task.title}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    ) : null}
-                  </>
+                              {row.task ? (
+                                <CalendarTaskButton
+                                  task={row.task}
+                                  onSelect={onTaskSelect}
+                                  selectedTaskId={selectedTaskId}
+                                  className={styles.interval}
+                                  label={name}
+                                  fallback="article"
+                                >
+                                  {content}
+                                </CalendarTaskButton>
+                              ) : (
+                                <article
+                                  className={styles.interval}
+                                  data-kind={row.kind}
+                                  data-type="rest"
+                                  aria-label={name}
+                                  title={name}
+                                >
+                                  {content}
+                                </article>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ol>
+                      {!rows.length && !data.occupancy.capacity_min ? (
+                        <p className={styles.message}>Нет доступных рабочих часов</p>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {showNow && day.date === today ? (
+                    <div
+                      className={styles.nowLine}
+                      style={{ top: nowTop }}
+                      aria-label={`Сейчас ${timelineClock(now.getTime(), currentTimezone)}`}
+                    >
+                      <i className={styles.nowDot} />
+                    </div>
+                  ) : null}
+                </div>
+                {available && unplaced.length ? (
+                  <details className={styles.unplaced}>
+                    <summary>Без интервала: {unplaced.length}</summary>
+                    <ul>
+                      {unplaced.map((task) => (
+                        <li key={task.id}>
+                          <CalendarTaskButton
+                            task={task}
+                            onSelect={onTaskSelect}
+                            selectedTaskId={selectedTaskId}
+                            className={styles.unplacedTask}
+                            label={task.title}
+                          >
+                            {task.title}
+                          </CalendarTaskButton>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 ) : null}
               </section>
             )
@@ -223,6 +422,22 @@ export function CalendarWeekView({
             Повторить загрузку недели
           </Button>
         </section>
+      ) : null}
+      {bio.enabled && bio.isError ? (
+        <div className={styles.feedback} role="status">
+          <p>Не удалось загрузить биоритмы недели.</p>
+          <Button variant="ghost" size="s" onClick={() => void bio.refetch()}>
+            Повторить загрузку биоритмов
+          </Button>
+        </div>
+      ) : null}
+      {critical.enabled && critical.isError ? (
+        <div className={styles.feedback} role="status">
+          <p>Не удалось проверить отметки у нуля.</p>
+          <Button variant="ghost" size="s" onClick={() => void critical.refetch()}>
+            Повторить проверку
+          </Button>
+        </div>
       ) : null}
     </div>
   )

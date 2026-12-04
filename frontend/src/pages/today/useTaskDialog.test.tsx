@@ -29,6 +29,32 @@ function Example({ link = true }: { link?: boolean }) {
 }
 
 describe('task dialog keyboard navigation', () => {
+  it('returns focus to a visible trigger when a mobile preview is hidden', () => {
+    function Dialog() {
+      const { dialogRef } = useTaskDialog(vi.fn(), '[data-return-trigger]', 'h2', '#period')
+      return (
+        <dialog ref={dialogRef}>
+          <h2 tabIndex={-1}>Событие</h2>
+        </dialog>
+      )
+    }
+    const example = (open: boolean) => (
+      <>
+        <h2 id="period" tabIndex={-1}>
+          Ноябрь
+        </h2>
+        <div style={{ display: 'none' }}>
+          <button data-return-trigger>Скрытый анонс</button>
+        </div>
+        <button data-return-trigger>Задача в списке</button>
+        {open ? <Dialog /> : null}
+      </>
+    )
+    const view = render(example(true))
+    view.rerender(example(false))
+    expect(screen.getByRole('button', { name: 'Задача в списке' })).toHaveFocus()
+  })
+
   it.each(['lower-first', 'upper-first'])(
     'restores page scrolling after overlapping dialogs close (%s)',
     (order) => {

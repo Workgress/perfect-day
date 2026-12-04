@@ -5,6 +5,7 @@ export function useTaskDialog(
   close: () => void,
   returnFocusSelector: string,
   initialFocusSelector = '[name="title"]',
+  fallbackFocusSelector?: string,
 ) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -47,9 +48,26 @@ export function useTaskDialog(
         releaseScroll()
       }
       if (previousFocus?.isConnected && previousFocus !== document.body) previousFocus.focus()
-      else document.querySelector<HTMLElement>(returnFocusSelector)?.focus()
+      else {
+        const candidates = [
+          ...document.querySelectorAll<HTMLElement>(returnFocusSelector),
+          ...(fallbackFocusSelector
+            ? document.querySelectorAll<HTMLElement>(fallbackFocusSelector)
+            : []),
+        ]
+        candidates
+          .find((element) => {
+            if (element.closest('[hidden], [inert]') || element.matches(':disabled')) return false
+            for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
+              const style = getComputedStyle(parent)
+              if (style.display === 'none' || style.visibility === 'hidden') return false
+            }
+            return true
+          })
+          ?.focus()
+      }
     }
-  }, [returnFocusSelector, initialFocusSelector])
+  }, [returnFocusSelector, initialFocusSelector, fallbackFocusSelector])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === 'Escape' && typeof event.currentTarget.showModal !== 'function') {
