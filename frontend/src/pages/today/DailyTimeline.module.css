@@ -449,6 +449,27 @@ button.card:hover {
   flex-shrink: 0;
 }
 
+.free > svg,
+.free > span {
+  position: relative;
+  z-index: 5;
+  background: var(--bg-base);
+}
+
+.free[data-size='tiny'] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.free[data-size='tiny'] > * {
+  visibility: hidden;
+}
+
+.free[data-size='compact'] {
+  padding-block: 4px;
+  overflow: hidden;
+}
+
 button.free:hover {
   border-color: var(--accent-text);
   color: var(--accent-text);

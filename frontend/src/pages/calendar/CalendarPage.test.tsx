@@ -1,15 +1,16 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { localDate } from '@/shared/lib/dateTime'
 import { useSessionStore } from '@/stores/session'
 import { CalendarPage } from './CalendarPage'
+import { renderWithProviders } from '@/test/renderWithProviders'
 
 function renderCalendar(path = '/calendar?date=2026-12-04&view=week') {
   const router = createMemoryRouter([{ path: '/calendar', element: <CalendarPage /> }], {
     initialEntries: [path],
   })
-  render(<RouterProvider router={router} />)
+  renderWithProviders(<RouterProvider router={router} />)
   return router
 }
 
@@ -32,9 +33,7 @@ describe('calendar date controls', () => {
     expect(params.get('date')).toBe('2026-12-04')
     expect(params.get('view')).toBe('day')
     expect(params.get('source')).toBe('link')
-    expect(
-      within(screen.getByRole('list', { name: 'Даты выбранного периода' })).getAllByRole('button'),
-    ).toHaveLength(1)
+    expect(screen.queryByRole('list', { name: 'Даты выбранного периода' })).not.toBeInTheDocument()
   })
 
   it('moves by the selected period and restores state on browser back and forward', async () => {

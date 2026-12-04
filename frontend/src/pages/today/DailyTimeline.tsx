@@ -20,6 +20,7 @@ import { buildTimeline, SYSTEM_SLOT_LABELS, timelineClock, timelineDuration } fr
 import styles from './DailyTimeline.module.css'
 import { useTimelineDrag, type TimelineMove } from './useTimelineDrag'
 import { TIMELINE_PIXELS_PER_MINUTE } from './timelineModel'
+import type { CalendarInterval } from '@/shared/model/calendar'
 
 type DailyTimelineProps = {
   day: DailySchedule
@@ -31,6 +32,8 @@ type DailyTimelineProps = {
   onTaskMove?: TimelineMove
   movesDisabled?: boolean
   isTaskMoveBlocked?: (task: Task) => boolean
+  variant?: 'today' | 'calendar'
+  freeWindows?: CalendarInterval[]
 }
 
 function taskCount(count: number) {
@@ -67,7 +70,10 @@ function TimelineContent({
   onTaskMove,
   movesDisabled,
   isTaskMoveBlocked,
+  variant = 'today',
+  freeWindows,
 }: DailyTimelineProps) {
+  const calendar = variant === 'calendar'
   const now = useTimelineClock(fixedNow)
   const [showCompleted, setShowCompleted] = useState(false)
   const id = useId()
@@ -80,8 +86,8 @@ function TimelineContent({
   })
   let timeline: ReturnType<typeof buildTimeline>
   try {
-    timeline = buildTimeline(day, showCompleted, now)
-    if (!day.tasks.length && !day.slots.some((slot) => slot.kind === 'history'))
+    timeline = buildTimeline(day, calendar || showCompleted, now)
+    if (!calendar && !day.tasks.length && !day.slots.some((slot) => slot.kind === 'history'))
       timeline = buildTimeline({ ...day, slots: [] }, showCompleted, now)
   } catch (error) {
     return (
@@ -153,7 +159,7 @@ function TimelineContent({
           </div>
         ) : null}
       </header>
-      {!day.tasks.length ? null : completedCount > 0 ? (
+      {calendar || !day.tasks.length ? null : completedCount > 0 ? (
         <button
           className={styles.completed}
           type="button"
@@ -178,7 +184,7 @@ function TimelineContent({
           <span>{completedLabel}</span>
         </div>
       )}
-      {completedCount > 0 ? (
+      {!calendar && completedCount > 0 ? (
         <ul
           id={`${id}-completed`}
           className={styles.completedList}
@@ -278,19 +284,28 @@ function TimelineContent({
               : null}
           </div>
         ) : null}
-        {!empty
-          ? timeline.gaps.map((gap) => {
+        {calendar || !empty
+          ? (freeWindows
+              ? freeWindows.map((window) => ({
+                  start: Date.parse(window.start_at),
+                  end: Date.parse(window.end_at),
+                }))
+              : timeline.gaps
+            ).map((gap) => {
               const label = `Свободно ${range(gap.start, gap.end)} · ${timelineDuration((gap.end - gap.start) / 60_000)}`
               const content = (
                 <>
-                  <PlusIcon size={16} />
+                  {calendar ? <ClockIcon size={16} /> : <PlusIcon size={16} />}
                   <span>{label}</span>
                 </>
               )
+              const height = timeline.position(gap.end) - timeline.position(gap.start)
+              const inset = Math.min(2, height / 4)
               const style = {
-                top: timeline.position(gap.start) + 2,
-                height: timeline.position(gap.end) - timeline.position(gap.start) - 4,
+                top: timeline.position(gap.start) + inset,
+                height: height - inset * 2,
               }
+              const short = style.height < 28
               return onCreateTask ? (
                 <button
                   key={gap.start}
@@ -298,12 +313,22 @@ function TimelineContent({
                   className={styles.free}
                   style={style}
                   aria-label={`Добавить задачу: ${label}`}
+                  data-size={short ? 'tiny' : style.height < 44 ? 'compact' : undefined}
+                  title={label}
                   onClick={() => onCreateTask(day.date, clock(gap.start))}
                 >
                   {content}
                 </button>
               ) : (
-                <div key={gap.start} className={styles.free} style={style}>
+                <div
+                  key={gap.start}
+                  className={styles.free}
+                  style={style}
+                  role="note"
+                  aria-label={label}
+                  data-size={short ? 'tiny' : style.height < 44 ? 'compact' : undefined}
+                  title={label}
+                >
                   {content}
                 </div>
               )
@@ -362,7 +387,11 @@ function TimelineContent({
                   </span>
                 </div>
                 {slot.kind !== 'lunch' ? <Marker size={14} /> : null}
-                {!onTaskMove && task && task.status !== 'done' && task.status !== 'skipped' ? (
+                {!calendar &&
+                !onTaskMove &&
+                task &&
+                task.status !== 'done' &&
+                task.status !== 'skipped' ? (
                   <span className={styles.dragHint} aria-hidden="true">
                     <GripVerticalIcon size={16} />
                   </span>
@@ -447,7 +476,7 @@ function TimelineContent({
             )
           })}
         </ol>
-        {empty ? (
+        {empty && !calendar ? (
           <div
             className={styles.empty}
             role="status"

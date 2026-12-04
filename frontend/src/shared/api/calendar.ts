@@ -1,0 +1,135 @@
+import { isCalendarDate } from '@/shared/lib/dateTime'
+import type { CalendarDay, CalendarInterval, CalendarOccupancy } from '@/shared/model/calendar'
+import { http } from './http'
+import { readSavedSchedule } from './planningValidation'
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const minutes = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const timestamp = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+  Number.isFinite(Date.parse(value))
+
+function invalid(): never {
+  throw new Error('Сервер вернул некорректные данные календаря. Повторите загрузку.')
+}
+
+function occupancy(value: unknown): value is CalendarOccupancy {
+  if (
+    !record(value) ||
+    !minutes(value.capacity_min) ||
+    !minutes(value.busy_min) ||
+    !minutes(value.free_min) ||
+    value.busy_min + value.free_min !== value.capacity_min
+  )
+    return false
+  return value.capacity_min === 0
+    ? value.load_factor === null
+    : typeof value.load_factor === 'number' &&
+        Number.isFinite(value.load_factor) &&
+        Math.abs(value.load_factor - value.busy_min / value.capacity_min) <= 0.000001
+}
+
+export function readCalendarDay(value: unknown, date: string): CalendarDay {
+  if (
+    !record(value) ||
+    value.detail !== 'full' ||
+    value.from_date !== date ||
+    value.to_date !== date ||
+    typeof value.timezone !== 'string' ||
+    !Array.isArray(value.days) ||
+    value.days.length !== 1
+  )
+    return invalid()
+  try {
+    new Intl.DateTimeFormat('ru-RU', { timeZone: value.timezone })
+  } catch {
+    return invalid()
+  }
+  const day: unknown = value.days[0]
+  if (!record(day) || day.date !== date) return invalid()
+  if (day.status === 'missing') {
+    if (
+      day.schedule !== null ||
+      day.schedule_ref !== null ||
+      day.occupancy !== null ||
+      day.free_windows !== null ||
+      value.saved_days !== 0 ||
+      value.missing_days !== 1 ||
+      value.occupancy !== null
+    )
+      return invalid()
+    return {
+      date,
+      timezone: value.timezone,
+      status: 'missing',
+      schedule: null,
+      occupancy: null,
+      free_windows: null,
+    }
+  }
+  if (
+    day.status !== 'saved' ||
+    !record(day.schedule_ref) ||
+    !occupancy(day.occupancy) ||
+    !occupancy(value.occupancy) ||
+    !Array.isArray(day.free_windows) ||
+    value.saved_days !== 1 ||
+    value.missing_days !== 0
+  )
+    return invalid()
+  const schedule = readSavedSchedule(day.schedule)
+  if (
+    schedule.planned_date !== date ||
+    schedule.id !== day.schedule_ref.id ||
+    schedule.version !== day.schedule_ref.version ||
+    schedule.timezone !== day.schedule_ref.timezone
+  )
+    return invalid()
+  for (const field of ['capacity_min', 'busy_min', 'free_min'] as const)
+    if (day.occupancy[field] !== value.occupancy[field]) return invalid()
+  let end = -Infinity
+  const windows: CalendarInterval[] = []
+  for (const window of day.free_windows) {
+    if (
+      !record(window) ||
+      !timestamp(window.start_at) ||
+      !timestamp(window.end_at) ||
+      Date.parse(window.start_at) <= end ||
+      Date.parse(window.end_at) <= Date.parse(window.start_at)
+    )
+      return invalid()
+    end = Date.parse(window.end_at)
+    if (
+      schedule.slots.some(
+        (slot) =>
+          Date.parse(slot.start_at) < end &&
+          Date.parse(slot.end_at) > Date.parse(window.start_at as string),
+      )
+    )
+      return invalid()
+    windows.push({ start_at: window.start_at, end_at: window.end_at })
+  }
+  return {
+    date,
+    timezone: schedule.timezone,
+    status: 'saved',
+    schedule,
+    occupancy: day.occupancy,
+    free_windows: windows,
+  }
+}
+
+export async function getCalendarDay(date: string, signal?: AbortSignal) {
+  if (date < '0001-01-01' || !isCalendarDate(date)) throw new RangeError('Укажите дату YYYY-MM-DD.')
+  return readCalendarDay(
+    await http<unknown>('/schedule/period', {
+      query: { from: date, to: date, detail: 'full' },
+      signal,
+      cache: 'no-store',
+    }),
+    date,
+  )
+}

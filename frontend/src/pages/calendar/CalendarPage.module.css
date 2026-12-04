@@ -9,6 +9,47 @@
   min-width: 0;
 }
 
+.dayView {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+}
+
+.occupancy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-8) var(--space-24);
+  padding-bottom: var(--space-16);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font: 400 14px / 20px var(--font-sans);
+}
+
+.occupancy strong {
+  margin-left: var(--space-4);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.occupancy > span {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.requestState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-12);
+  padding-block: var(--space-24);
+  color: var(--text-secondary);
+}
+
+.requestState h2 {
+  color: var(--text-primary);
+}
+
 .toolbar,
 .period,
 .arrows,
@@ -82,10 +123,6 @@
   background: var(--border-subtle);
 }
 
-.dates[data-view='day'] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .day {
   display: flex;
   flex-direction: column;
@@ -125,8 +162,7 @@
   border-radius: var(--radius-sm);
 }
 
-.weekday,
-.dayMonth {
+.weekday {
   color: var(--text-secondary);
   font: 400 13px / 18px var(--font-sans);
 }
@@ -142,10 +178,6 @@
 .dates[data-view='month'] .day {
   min-height: 80px;
   gap: var(--space-4);
-}
-
-.dates[data-view='day'] .day {
-  min-height: 180px;
 }
 
 .timezone {

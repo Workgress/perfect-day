@@ -8,6 +8,20 @@ const now = new Date('2026-11-11T04:42:00Z')
 const normal = DAILY_SCHEDULE_FIXTURES.normal
 
 describe('daily timeline', () => {
+  it('keeps a one-minute free interval within its actual time boundaries in calendar mode', () => {
+    render(
+      <DailyTimeline
+        day={normal}
+        now={now}
+        variant="calendar"
+        freeWindows={[{ start_at: '2026-11-11T04:30:00Z', end_at: '2026-11-11T04:31:00Z' }]}
+      />,
+    )
+    const gap = screen.getByRole('note', { name: 'Свободно 09:30–09:31 · 1 мин' })
+    expect(parseFloat(gap.style.height)).toBeGreaterThan(0)
+    expect(parseFloat(gap.style.top) + parseFloat(gap.style.height)).toBeLessThanOrEqual(109.2)
+    expect(screen.getByRole('article', { name: /^Разобрать почту/ })).toBeVisible()
+  })
   it('omits the outside-window caption when there is too little space before the first task', () => {
     const day = structuredClone(normal)
     day.work_start = '13:00:00'

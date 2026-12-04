@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { localDate } from '@/shared/lib/dateTime'
 import { useSessionStore } from '@/stores/session'
 import { Button } from '@/shared/ui/button/Button'
@@ -18,11 +18,14 @@ import {
   type CalendarView,
 } from './calendarNavigation'
 import styles from './CalendarPage.module.css'
+import { CalendarDayView } from './CalendarDayView'
 
 export function CalendarPage() {
   const timezone = useSessionStore((state) => state.timezone)
   const [now, setNow] = useState(() => new Date())
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const location = useLocation()
+  const navigateTo = useNavigate()
   const today = localDate(now, timezone)
   const requestedDate = params.get('date')
   const requestedView = params.get('view')
@@ -50,25 +53,18 @@ export function CalendarPage() {
 
   useEffect(() => {
     if (requestedDate === date && requestedView === view) return
-    setParams(
-      (current) => {
-        const updated = new URLSearchParams(current)
-        updated.set('date', date)
-        updated.set('view', view)
-        return updated
-      },
-      { replace: true },
-    )
-  }, [date, view, requestedDate, requestedView, setParams])
+    const updated = new URLSearchParams(params)
+    updated.set('date', date)
+    updated.set('view', view)
+    navigateTo({ search: updated.toString(), hash: location.hash }, { replace: true })
+  }, [date, view, requestedDate, requestedView, params, navigateTo, location.hash])
 
   const navigate = (selectedDate: string, selectedView = view) => {
     if (selectedDate === date && selectedView === view) return
-    setParams((current) => {
-      const updated = new URLSearchParams(current)
-      updated.set('date', selectedDate)
-      updated.set('view', selectedView)
-      return updated
-    })
+    const updated = new URLSearchParams(params)
+    updated.set('date', selectedDate)
+    updated.set('view', selectedView)
+    navigateTo({ search: updated.toString(), hash: location.hash })
   }
 
   return (
@@ -137,39 +133,38 @@ export function CalendarPage() {
             </label>
           </div>
         </div>
-        <ul className={styles.dates} data-view={view} aria-label="Даты выбранного периода">
-          {dates.map((day) => (
-            <li key={day}>
-              <button
-                type="button"
-                className={styles.day}
-                aria-label={calendarDateLabel(day, {
-                  weekday: 'long',
-                  day: 'numeric',
-                  month: 'long',
-                  year: 'numeric',
-                })}
-                aria-current={day === today ? 'date' : undefined}
-                aria-pressed={day === date}
-                data-outside={
-                  (view === 'month' && day.slice(0, 7) !== date.slice(0, 7)) || undefined
-                }
-                onClick={() => navigate(day)}
-              >
-                <span className={styles.weekday}>
-                  {calendarDateLabel(day, { weekday: view === 'day' ? 'long' : 'short' })}
-                </span>
-                <span className={styles.dayNumber}>{Number(day.slice(8))}</span>
-                {view === 'day' ? (
-                  <span className={styles.dayMonth}>
-                    {calendarDateLabel(day, { month: 'long', year: 'numeric' })}
+        {view === 'day' ? (
+          <CalendarDayView key={date} date={date} now={now} />
+        ) : (
+          <ul className={styles.dates} data-view={view} aria-label="Даты выбранного периода">
+            {dates.map((day) => (
+              <li key={day}>
+                <button
+                  type="button"
+                  className={styles.day}
+                  aria-label={calendarDateLabel(day, {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                  aria-current={day === today ? 'date' : undefined}
+                  aria-pressed={day === date}
+                  data-outside={
+                    (view === 'month' && day.slice(0, 7) !== date.slice(0, 7)) || undefined
+                  }
+                  onClick={() => navigate(day)}
+                >
+                  <span className={styles.weekday}>
+                    {calendarDateLabel(day, { weekday: 'short' })}
                   </span>
-                ) : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <p className={styles.timezone}>Часовой пояс: {timezone}</p>
+                  <span className={styles.dayNumber}>{Number(day.slice(8))}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className={styles.timezone}>Часовой пояс профиля: {timezone}</p>
       </section>
     </div>
   )
