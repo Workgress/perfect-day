@@ -119,6 +119,35 @@
   transform: rotate(180deg);
 }
 
+.completedList {
+  margin-left: var(--axis-width);
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font: 400 13px / 18px var(--font-sans);
+}
+.completedList li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px var(--space-12);
+}
+.completedList svg {
+  flex-shrink: 0;
+  color: var(--status-success);
+}
+.completedList button,
+.completedList li > span {
+  flex: 1;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.completedList button:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
 .scale {
   position: relative;
   min-width: 0;
@@ -181,6 +210,75 @@
 .slot {
   z-index: 1;
 }
+.dragHelp {
+  height: 36px;
+  overflow: hidden;
+  margin-top: var(--space-12);
+  color: var(--text-secondary);
+  font: 400 13px / 18px var(--font-sans);
+}
+.slot[data-movable='true'] .card {
+  padding-right: 44px;
+  cursor: grab;
+  user-select: none;
+}
+.slot[data-dragging='true'] {
+  z-index: 5;
+}
+.slot[data-drag-peer='true'] {
+  opacity: 0.25;
+  pointer-events: none;
+}
+.slot[data-dragging='true'] .card {
+  outline: 2px solid var(--slot-color);
+  box-shadow: 0 6px 20px var(--bg-scrim);
+  cursor: grabbing;
+}
+.slot[data-drop-invalid='true'] .card {
+  outline-color: var(--status-danger);
+}
+.dragHandle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.slot:hover .dragHandle,
+.slot:focus-within .dragHandle,
+.dragHandle[aria-pressed='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dragHandle:hover {
+  background: var(--state-hover);
+  color: var(--text-primary);
+}
+.dragHandle:active,
+.dragHandle[aria-pressed='true'] {
+  cursor: grabbing;
+}
+@media (pointer: coarse) {
+  .dragHandle {
+    width: 44px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .slot[data-movable='true'] .card {
+    padding-right: 52px;
+  }
+}
 
 .card {
   position: absolute;
@@ -190,7 +288,7 @@
   gap: var(--space-12);
   width: 100%;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px 36px 10px 12px;
   overflow: hidden;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -208,9 +306,23 @@ button.card:hover {
 }
 
 .card > svg {
+  position: absolute;
+  right: 12px;
+  top: 10px;
   flex-shrink: 0;
   margin-top: 2px;
   color: var(--text-secondary);
+}
+
+.slot[data-size='compact'] .card > svg {
+  top: 2px;
+  right: 13px;
+  width: 12px;
+  height: 12px;
+  margin-top: 0;
+}
+.slot[data-size='compact'] .dragHandle {
+  height: 18px;
 }
 
 .dragHint {
@@ -339,8 +451,10 @@ button.free:hover {
 }
 
 .outside {
+  display: flex;
+  align-items: center;
   overflow: hidden;
-  padding: var(--space-12);
+  padding-inline: var(--space-12);
   border-radius: var(--radius-sm);
   background: var(--state-hover);
   color: var(--text-tertiary);
@@ -476,6 +590,9 @@ button.free:hover {
     margin-left: 0;
     gap: var(--space-8);
   }
+  .completedList {
+    margin-left: 0;
+  }
   .rail {
     left: calc(var(--axis-width) - 12px);
     width: 4px;
@@ -489,6 +606,7 @@ button.free:hover {
   }
   .card {
     padding-inline: 10px;
+    padding-right: 34px;
     gap: var(--space-8);
   }
   .empty {

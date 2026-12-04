@@ -84,6 +84,35 @@ const writes = (request: ReturnType<typeof mockApi>) =>
   request.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET')
 
 describe('saved tasks with the API', () => {
+  it.each([false, true])(
+    'shows a loading indicator until task data arrives (editing=%s)',
+    async (editing) => {
+      let respond!: (response: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>((url) =>
+          String(url).includes('/schedule')
+            ? Promise.resolve(failure('SCHEDULE_NOT_FOUND', 404))
+            : new Promise<Response>((resolve) => {
+                respond = resolve
+              }),
+        ),
+      )
+      const { client } = setup(editing)
+      const loading = await screen.findByRole('status')
+      expect(loading).toHaveTextContent('Загружаем задачу…')
+      expect(loading).toHaveAttribute('aria-busy', 'true')
+      expect(screen.getByRole('button', { name: 'Закрыть' })).toBeEnabled()
+      await act(async () => {
+        respond(Response.json(task()))
+      })
+      if (editing) await screen.findByRole('textbox', { name: 'Название' })
+      else await screen.findByRole('button', { name: 'Удалить задачу' })
+      expect(screen.queryByText('Загружаем задачу…')).not.toBeInTheDocument()
+      client.clear()
+    },
+  )
+
   it('cancels deletion without a request and restores focus to the trigger', async () => {
     const request = mockApi(() => new Response(null, { status: 204 }))
     const { client } = setup()

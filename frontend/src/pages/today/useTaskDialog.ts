@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { lockPageScroll } from '@/shared/lib/lockPageScroll'
 
 export function useTaskDialog(
   close: () => void,
@@ -10,10 +11,14 @@ export function useTaskDialog(
     const dialog = dialogRef.current
     if (!dialog) return
     const previousFocus = document.activeElement as HTMLElement | null
-    const previousOverflow = document.body.style.overflow
     if (typeof dialog.showModal === 'function') dialog.showModal()
     else dialog.setAttribute('open', '')
-    document.body.style.overflow = 'hidden'
+    const releaseScroll = lockPageScroll()
+    const onNativeClose = () => {
+      // Ignore a queued close event if this same dialog has already reopened.
+      if (!dialog.open) releaseScroll()
+    }
+    dialog.addEventListener('close', onNativeClose)
     dialog.querySelector<HTMLElement>(initialFocusSelector)?.focus()
     const viewport = window.visualViewport
     const updateViewport = (event?: Event) => {
@@ -35,8 +40,12 @@ export function useTaskDialog(
     return () => {
       viewport?.removeEventListener('resize', updateViewport)
       viewport?.removeEventListener('scroll', updateViewport)
-      if (typeof dialog.close === 'function') dialog.close()
-      document.body.style.overflow = previousOverflow
+      dialog.removeEventListener('close', onNativeClose)
+      try {
+        if (typeof dialog.close === 'function') dialog.close()
+      } finally {
+        releaseScroll()
+      }
       if (previousFocus?.isConnected && previousFocus !== document.body) previousFocus.focus()
       else document.querySelector<HTMLElement>(returnFocusSelector)?.focus()
     }

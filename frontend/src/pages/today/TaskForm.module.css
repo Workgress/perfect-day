@@ -49,11 +49,6 @@
   color: var(--text-secondary);
   font: 500 13px / 18px var(--font-sans);
 }
-.label span {
-  margin-left: var(--space-4);
-  color: var(--text-tertiary);
-  font-weight: 400;
-}
 .chips {
   flex-wrap: wrap;
   gap: 6px;

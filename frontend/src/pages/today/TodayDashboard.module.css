@@ -139,6 +139,8 @@
   color: var(--text-secondary);
 }
 .nextTask {
+  position: relative;
+  isolation: isolate;
   padding: 24px 20px;
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
@@ -187,6 +189,24 @@
   font: 600 22px / 28px var(--font-sans);
   letter-spacing: -0.22px;
   overflow-wrap: anywhere;
+}
+.nextTitle::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+}
+.nextTitle:focus-visible {
+  outline: none;
+}
+.nextTitle:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.nextActions > *,
+.nextTask > button {
+  position: relative;
+  z-index: 1;
 }
 .nextMeta {
   display: flex;

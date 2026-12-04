@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { useTaskDialog } from './useTaskDialog'
 import { TaskDialog } from './TaskDialog'
 
@@ -28,6 +29,87 @@ function Example({ link = true }: { link?: boolean }) {
 }
 
 describe('task dialog keyboard navigation', () => {
+  it.each(['lower-first', 'upper-first'])(
+    'restores page scrolling after overlapping dialogs close (%s)',
+    (order) => {
+      const dialogs = (lower: boolean, upper: boolean) => (
+        <>
+          {lower ? (
+            <TaskDialog key="lower" title="Задача" onClose={vi.fn()}>
+              <p>Данные задачи</p>
+            </TaskDialog>
+          ) : null}
+          {upper ? (
+            <TaskDialog key="upper" title="Подтверждение" onClose={vi.fn()}>
+              <p>Действие</p>
+            </TaskDialog>
+          ) : null}
+        </>
+      )
+      const view = render(dialogs(true, false))
+      expect(document.body.style.overflow).toBe('hidden')
+      view.rerender(dialogs(true, true))
+      view.rerender(dialogs(order !== 'lower-first', order === 'lower-first'))
+      expect(document.body.style.overflow).toBe('hidden')
+      view.rerender(dialogs(false, false))
+      expect(document.body.style.overflow).toBe('')
+    },
+  )
+
+  it('releases all locks when a page with several open dialogs unmounts', () => {
+    const view = render(
+      <StrictMode>
+        <TaskDialog title="Задача" onClose={vi.fn()}>
+          <p>Задача</p>
+        </TaskDialog>
+        <TaskDialog title="Подтверждение" onClose={vi.fn()}>
+          <p>Действие</p>
+        </TaskDialog>
+      </StrictMode>,
+    )
+    expect(document.body.style.overflow).toBe('hidden')
+    view.unmount()
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('releases the lock on native close without releasing another dialog lock', () => {
+    const view = render(
+      <>
+        <TaskDialog title="Задача" onClose={vi.fn()}>
+          <p>Задача</p>
+        </TaskDialog>
+        <TaskDialog title="Подтверждение" onClose={vi.fn()}>
+          <p>Действие</p>
+        </TaskDialog>
+      </>,
+    )
+    const dialogs = screen.getAllByRole('dialog')
+    dialogs[0].removeAttribute('open')
+    fireEvent(dialogs[0], new Event('close'))
+    expect(document.body.style.overflow).toBe('hidden')
+    dialogs[1].removeAttribute('open')
+    fireEvent(dialogs[1], new Event('close'))
+    expect(document.body.style.overflow).toBe('')
+    view.unmount()
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('restores original per-axis overflow styles and their priority', () => {
+    document.body.style.setProperty('overflow-y', 'scroll', 'important')
+    document.body.style.setProperty('overflow-x', 'clip')
+    const previous = document.body.getAttribute('style')
+    const view = render(
+      <TaskDialog title="Задача" onClose={vi.fn()}>
+        <p>Задача</p>
+      </TaskDialog>,
+    )
+    expect(document.body.style.overflow).toBe('hidden')
+    view.unmount()
+    expect(document.body.getAttribute('style')).toBe(previous)
+    document.body.style.removeProperty('overflow-y')
+    document.body.style.removeProperty('overflow-x')
+  })
+
   it('wraps focus through visible controls, including links, and skips hidden ancestors', () => {
     render(<Example />)
     const first = screen.getByRole('button', { name: 'Первое действие' })

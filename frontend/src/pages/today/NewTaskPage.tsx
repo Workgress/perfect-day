@@ -57,8 +57,7 @@ function NewTaskContent({ generation }: { generation: number }) {
     mutationFn: (command: Command): Promise<CreatedTaskPlacement> =>
       taskSessionRequest(generation, async (signal) => {
         if (command.kind === 'create') {
-          if (createdTask.current)
-            throw new Error('Задача уже создана. Повторите только закрепление.')
+          if (createdTask.current) throw new Error('Задача уже создана. Проверьте её в расписании.')
           // Placement has its own API. CRUD must receive only the supported task fields.
           const task = await createTask(
             taskCreateRequest({
@@ -69,8 +68,8 @@ function NewTaskContent({ generation }: { generation: number }) {
             signal,
           )
           signal.throwIfAborted()
-          if (!command.draft.is_pinned) return placeCreatedTask(task, timezone, signal)
           createdTask.current = task
+          if (!command.draft.is_pinned) return placeCreatedTask(task, timezone, signal)
           requestedPin.current = {
             date: command.draft.planned_date,
             start: command.draft.pinned_start,
@@ -90,6 +89,7 @@ function NewTaskContent({ generation }: { generation: number }) {
     retry: false,
     onSuccess: ({ task, explanation }, command) => {
       if (!current()) return
+      createdTask.current = task
       client.setQueryData(taskKeys.detail(generation, task.id), task)
       invalidate()
       finish(
@@ -114,10 +114,12 @@ function NewTaskContent({ generation }: { generation: number }) {
       void client.invalidateQueries({ queryKey: taskKeys.lists(generation) })
       void client.invalidateQueries({ queryKey: scheduleKeys.all(generation) })
     },
-    onSettled: () => {
-      sending.current = false
+    onSettled: (_result, error) => {
+      // Keep submission locked until navigation unmounts the successfully saved form.
+      if (error) sending.current = false
     },
   })
+  const busy = mutation.isPending || mutation.isSuccess
   const failure = useMemo(
     () => (mutation.error ? taskCreationError(mutation.error) : null),
     [mutation.error],
@@ -143,7 +145,7 @@ function NewTaskContent({ generation }: { generation: number }) {
         title="Закрепление времени"
         description="Задача уже создана. Подтвердите время или выберите другое."
         onClose={close}
-        busy={mutation.isPending}
+        busy={busy}
         cancelLabel="К плану"
       >
         <div className={styles.form}>
@@ -159,7 +161,7 @@ function NewTaskContent({ generation }: { generation: number }) {
                 date={recovery.date}
                 start={recovery.start}
                 timezone={timezone}
-                busy={mutation.isPending}
+                busy={busy}
                 disabled={false}
                 submitLabel="Закрепить время"
                 cancelLabel="Открыть задачу"
@@ -183,12 +185,7 @@ function NewTaskContent({ generation }: { generation: number }) {
     )
 
   return (
-    <TaskDialog
-      title="Новая задача"
-      description="Название, тип и длительность — обязательны."
-      onClose={close}
-      busy={mutation.isPending}
-    >
+    <TaskDialog title="Новая задача" onClose={close} busy={busy}>
       <TaskForm
         apiConnected
         allowPinning
@@ -198,11 +195,11 @@ function NewTaskContent({ generation }: { generation: number }) {
           workEnd: user?.workEnd ?? '18:00',
         }}
         onCancel={close}
-        isSubmitting={mutation.isPending}
+        isSubmitting={busy}
         submissionError={failure?.message}
         serverErrors={failure?.fields}
         onSubmit={(draft) => {
-          if (sending.current) return
+          if (sending.current || createdTask.current) return
           sending.current = true
           mutation.mutate({ kind: 'create', draft })
         }}

@@ -41,7 +41,7 @@ function EditTaskContent({
   return (
     <TaskDialog
       title="Редактировать задачу"
-      description="Измените нужные поля. Название, тип и длительность — обязательны."
+      description="Измените нужные поля."
       onClose={onCancel}
       returnFocusSelector="[data-task-edit-trigger]"
     >

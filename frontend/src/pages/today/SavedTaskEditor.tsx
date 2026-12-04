@@ -107,7 +107,7 @@ export function SavedTaskEditor({
   return (
     <TaskDialog
       title="Редактировать задачу"
-      description="Измените нужные поля. Название, тип и длительность — обязательны."
+      description="Измените нужные поля."
       onClose={close}
       busy={mutation.isPending || checking}
     >

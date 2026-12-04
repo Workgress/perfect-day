@@ -38,6 +38,7 @@ import {
 } from '@/shared/ui/icon/icons'
 import * as Segment from '@/shared/ui/segment/Segment'
 import { Toggle } from '@/shared/ui/toggle/Toggle'
+import { RequiredMark } from '@/shared/ui/form-field/RequiredMark'
 import { TaskTimeChooser } from './TaskTimeChooser'
 import { DeadlineAvailability } from './DeadlineAvailability'
 import {
@@ -127,7 +128,8 @@ function DateTimeField({
       }}
     >
       <legend className={styles.label}>
-        {label} <span>{required ? 'обязательно' : 'необязательно'}</span>
+        {label}
+        {required ? <RequiredMark /> : null}
       </legend>
       <div className={styles.dateTime}>
         <TextField
@@ -386,7 +388,12 @@ export function TaskForm({
   const titleField = (
     <TextField
       className={styles.title}
-      label="Название"
+      label={
+        <>
+          Название
+          <RequiredMark />
+        </>
+      }
       name="title"
       data-field="title"
       placeholder="Что нужно сделать?"
@@ -402,7 +409,7 @@ export function TaskForm({
   const descriptionField = (
     <TextAreaField
       className={styles.description}
-      label="Описание · необязательно"
+      label="Описание"
       name="description"
       data-field="description"
       error={error('description')}
@@ -416,7 +423,8 @@ export function TaskForm({
   const durationField = (
     <fieldset className={cx(styles.field, styles.duration)}>
       <legend id={`${id}-duration-label`} className={styles.label}>
-        Длительность <span>обязательно</span>
+        Длительность
+        <RequiredMark />
       </legend>
       <Segment.Root
         aria-labelledby={`${id}-duration-label`}
@@ -484,7 +492,8 @@ export function TaskForm({
   const typeField = (
     <fieldset className={cx(styles.field, styles.type)}>
       <legend id={`${id}-type-label`} className={styles.label}>
-        Тип <span>обязательно</span>
+        Тип
+        <RequiredMark />
       </legend>
       <Segment.Root
         value={values.type}
@@ -524,7 +533,7 @@ export function TaskForm({
   const deadlineField = (
     <div className={styles.dates}>
       <SelectField
-        label="Срок · необязательно"
+        label="Срок"
         name="deadlineMode"
         leadingIcon={<CalendarIcon size={18} />}
         value={hasDeadline ? 'date' : 'none'}
@@ -641,7 +650,7 @@ export function TaskForm({
             ) : null}
           </fieldset>
           <TextField
-            label="Повторять до · необязательно"
+            label="Повторять до"
             name="repeatUntil"
             data-setting="repeatUntil"
             type="date"
@@ -670,7 +679,7 @@ export function TaskForm({
   const exactTimeField = (
     <div className={styles.field}>
       <p id={`${id}-desired-label`} className={styles.label}>
-        Желаемое время <span>необязательно</span>
+        Желаемое время
       </p>
       <button
         type="button"
@@ -813,7 +822,7 @@ export function TaskForm({
   const preferredField = (
     <div className={styles.field}>
       <SelectField
-        label="Желаемое время · необязательно"
+        label="Желаемое время"
         name="preferredMode"
         disabled={apiConnected}
         hint={apiConnected ? 'Выбор времени пока недоступен.' : undefined}
