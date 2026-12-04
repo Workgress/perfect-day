@@ -33,12 +33,10 @@ function renderNotice() {
 }
 describe('calendar critical days', () => {
   beforeEach(() => {
-    useSessionStore
-      .getState()
-      .signIn({
-        accessToken: 'critical-test',
-        user: { name: 'Анна', birthDate: '2003-09-20', chronotype: 'lark' },
-      })
+    useSessionStore.getState().signIn({
+      accessToken: 'critical-test',
+      user: { name: 'Анна', birthDate: '2003-09-20', chronotype: 'lark' },
+    })
     useSessionStore.setState({ timezone: 'Asia/Yekaterinburg' })
   })
   it('shows the cycle and links to the forecast for the selected date', async () => {
