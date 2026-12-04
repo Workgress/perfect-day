@@ -1,5 +1,11 @@
 import { calendarFixture, missingCalendarFixture } from '@/test/calendarFixture'
-import { getCalendarDay, readCalendarDay, readCalendarPeriod, getCalendarPeriod } from './calendar'
+import {
+  getCalendarDay,
+  readCalendarDay,
+  readCalendarPeriod,
+  getCalendarPeriod,
+  getCalendarTasks,
+} from './calendar'
 import { calendarWeekFixture } from '@/test/calendarWeekFixture'
 
 describe('calendar day API', () => {
@@ -50,6 +56,45 @@ describe('calendar day API', () => {
 })
 
 describe('calendar period API', () => {
+  it('loads all pages of tasks in a six-week month', async () => {
+    const tasks = calendarWeekFixture('2026-10-26', '2026-12-06').fixtures.flatMap(
+      (day) => day.tasks,
+    )
+    const request = vi.fn<typeof fetch>(async (input) => {
+      const offset = Number(new URL(String(input)).searchParams.get('offset'))
+      return Response.json({
+        items: tasks.slice(offset, offset + 100),
+        total: tasks.length,
+        offset,
+        limit: 100,
+      })
+    })
+    vi.stubGlobal('fetch', request)
+    expect(
+      await getCalendarTasks('2026-10-26', '2026-12-06', new AbortController().signal),
+    ).toHaveLength(126)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+  it('rejects duplicate task IDs across pages', async () => {
+    const tasks = calendarWeekFixture('2026-10-26', '2026-12-06').fixtures.flatMap(
+      (day) => day.tasks,
+    )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const offset = Number(new URL(String(input)).searchParams.get('offset'))
+        return Response.json({
+          items: offset ? [tasks[0], ...tasks.slice(101)] : tasks.slice(0, 100),
+          total: tasks.length,
+          offset,
+          limit: 100,
+        })
+      }),
+    )
+    await expect(
+      getCalendarTasks('2026-10-26', '2026-12-06', new AbortController().signal),
+    ).rejects.toThrow('изменился')
+  })
   it('reads seven ordered days and totals only saved schedules', () => {
     const { response } = calendarWeekFixture()
     const result = readCalendarPeriod(response, '2026-11-09', '2026-11-15')

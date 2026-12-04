@@ -6,7 +6,7 @@ import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
 import { CheckIcon, ClockIcon, CoffeeIcon, LockIcon, MoonIcon } from '@/shared/ui/icon/icons'
 import { SYSTEM_SLOT_LABELS, timelineClock, timelineDuration } from '@/pages/today/timelineModel'
 import { calendarDateLabel } from './calendarNavigation'
-import { useCalendarWeek } from './useCalendarWeek'
+import { useCalendarPeriod } from './useCalendarPeriod'
 import pageStyles from './CalendarPage.module.css'
 import styles from './CalendarWeekView.module.css'
 
@@ -21,7 +21,7 @@ export function CalendarWeekView({
   today: string
   onDaySelect: (date: string) => void
 }) {
-  const state = useCalendarWeek(dates)
+  const state = useCalendarPeriod(dates)
   const scrollRef = useRef<HTMLDivElement>(null)
   const from = dates[0]
   useEffect(() => {

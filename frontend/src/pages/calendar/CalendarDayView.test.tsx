@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { calendarFixture, missingCalendarFixture } from '@/test/calendarFixture'
@@ -10,18 +10,16 @@ import { CalendarDayView } from './CalendarDayView'
 const now = new Date('2026-11-11T04:42:00Z')
 
 function session() {
-  useSessionStore
-    .getState()
-    .signIn({
-      accessToken: 'calendar-test',
-      user: {
-        name: 'Анна',
-        birthDate: '2003-09-20',
-        chronotype: 'lark',
-        workStart: '08:00',
-        workEnd: '18:00',
-      },
-    })
+  useSessionStore.getState().signIn({
+    accessToken: 'calendar-test',
+    user: {
+      name: 'Анна',
+      birthDate: '2003-09-20',
+      chronotype: 'lark',
+      workStart: '08:00',
+      workEnd: '18:00',
+    },
+  })
   useSessionStore.setState({ timezone: 'Asia/Yekaterinburg' })
 }
 
@@ -143,19 +141,6 @@ describe('calendar day schedule', () => {
       true,
     )
     await act(() => router.navigate(-1))
-    expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
-  })
-  it('does not fetch day data while month is selected', async () => {
-    const { request } = api()
-    const router = createMemoryRouter([{ path: '/calendar', element: <CalendarPage /> }], {
-      initialEntries: ['/calendar?date=2026-11-11&view=month'],
-    })
-    renderWithProviders(<RouterProvider router={router} />)
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: 'Месяц' })).toHaveAttribute('aria-checked', 'true'),
-    )
-    expect(request).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('radio', { name: 'День' }))
     expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
   })
 })

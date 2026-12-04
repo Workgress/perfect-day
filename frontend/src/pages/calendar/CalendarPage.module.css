@@ -87,8 +87,7 @@
   text-wrap: balance;
 }
 
-.periodLabel::first-letter,
-.weekday::first-letter {
+.periodLabel::first-letter {
   text-transform: uppercase;
 }
 
@@ -111,75 +110,6 @@
   font: 400 14px / 20px var(--font-sans);
 }
 
-.dates {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  padding: 1px;
-  list-style: none;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--border-subtle);
-}
-
-.day {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-8);
-  width: 100%;
-  min-height: 108px;
-  padding: var(--space-12) var(--space-4);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.day:hover {
-  background: var(--bg-elevated);
-}
-
-.day:focus-visible {
-  position: relative;
-  outline-offset: -3px;
-}
-
-.day[data-outside='true'] {
-  color: var(--text-tertiary);
-  background: var(--bg-base);
-}
-
-.day[aria-pressed='true'] {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-
-.day[aria-current='date'] .dayNumber {
-  background: var(--accent-solid);
-  color: var(--text-on-accent);
-  border-radius: var(--radius-sm);
-}
-
-.weekday {
-  color: var(--text-secondary);
-  font: 400 13px / 18px var(--font-sans);
-}
-
-.dayNumber {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  font: 500 20px / 28px var(--font-sans);
-}
-
-.dates[data-view='month'] .day {
-  min-height: 80px;
-  gap: var(--space-4);
-}
-
 .timezone {
   margin-top: var(--space-12);
   color: var(--text-secondary);
@@ -200,18 +130,5 @@
   .dateActions {
     width: 100%;
     justify-content: space-between;
-  }
-  .day {
-    min-height: 88px;
-    padding-inline: 0;
-  }
-  .dates[data-view='month'] .day {
-    min-height: 72px;
-  }
-  .dayNumber {
-    width: 32px;
-    height: 32px;
-    font-size: 17px;
-    line-height: 24px;
   }
 }

@@ -10,7 +10,6 @@ import {
   CALENDAR_VIEWS,
   MAX_CALENDAR_DATE,
   MIN_CALENDAR_DATE,
-  calendarDateLabel,
   calendarDates,
   calendarPeriodLabel,
   shiftCalendarDate,
@@ -20,6 +19,7 @@ import {
 import styles from './CalendarPage.module.css'
 import { CalendarDayView } from './CalendarDayView'
 import { CalendarWeekView } from './CalendarWeekView'
+import { CalendarMonthView } from './CalendarMonthView'
 
 export function CalendarPage() {
   const timezone = useSessionStore((state) => state.timezone)
@@ -145,33 +145,13 @@ export function CalendarPage() {
             onDaySelect={(day) => navigate(day, 'day')}
           />
         ) : (
-          <ul className={styles.dates} data-view={view} aria-label="Даты выбранного периода">
-            {dates.map((day) => (
-              <li key={day}>
-                <button
-                  type="button"
-                  className={styles.day}
-                  aria-label={calendarDateLabel(day, {
-                    weekday: 'long',
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  })}
-                  aria-current={day === today ? 'date' : undefined}
-                  aria-pressed={day === date}
-                  data-outside={
-                    (view === 'month' && day.slice(0, 7) !== date.slice(0, 7)) || undefined
-                  }
-                  onClick={() => navigate(day)}
-                >
-                  <span className={styles.weekday}>
-                    {calendarDateLabel(day, { weekday: 'short' })}
-                  </span>
-                  <span className={styles.dayNumber}>{Number(day.slice(8))}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <CalendarMonthView
+            key={date.slice(0, 7)}
+            dates={dates}
+            selectedDate={date}
+            today={today}
+            onDaySelect={(day) => navigate(day, 'day')}
+          />
         )}
         <p className={styles.timezone}>Часовой пояс профиля: {timezone}</p>
       </section>

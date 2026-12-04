@@ -7,6 +7,8 @@ import type {
 } from '@/shared/model/calendar'
 import { http } from './http'
 import { readSavedSchedule } from './planningValidation'
+import { getTasks } from './tasks'
+import type { Task } from '@/shared/model/task'
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -214,4 +216,29 @@ export async function getCalendarPeriod(from: string, to: string, signal?: Abort
     from,
     to,
   )
+}
+
+export async function getCalendarTasks(from: string, to: string, signal: AbortSignal) {
+  periodDates(from, to)
+  const tasks: Task[] = []
+  const ids = new Set<string>()
+  let total: number | undefined
+  do {
+    const page = await getTasks({ from, to, limit: 100, offset: tasks.length }, signal)
+    if (
+      (total !== undefined && total !== page.total) ||
+      page.offset !== tasks.length ||
+      tasks.length + page.items.length > page.total ||
+      (!page.items.length && tasks.length < page.total)
+    )
+      throw new Error('Список задач изменился во время загрузки. Обновите календарь.')
+    total = page.total
+    for (const task of page.items) {
+      if (ids.has(task.id) || task.planned_date < from || task.planned_date > to)
+        throw new Error('Список задач изменился во время загрузки. Обновите календарь.')
+      ids.add(task.id)
+      tasks.push(task)
+    }
+  } while (tasks.length < total)
+  return tasks
 }

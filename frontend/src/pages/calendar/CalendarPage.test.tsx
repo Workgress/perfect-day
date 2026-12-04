@@ -20,8 +20,8 @@ describe('calendar date controls', () => {
     expect(screen.getByRole('radio', { name: 'Месяц' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByLabelText('Выбрать дату')).toHaveValue('2026-12-31')
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('декабрь 2026')
-    expect(screen.getByRole('button', { name: /31 декабря 2026/ })).toHaveAttribute(
-      'aria-pressed',
+    expect(screen.getByRole('button', { name: /31 декабря 2026/ }).closest('li')).toHaveAttribute(
+      'data-selected',
       'true',
     )
   })
@@ -66,7 +66,10 @@ describe('calendar date controls', () => {
       localDate(new Date(), 'Pacific/Kiritimati'),
     )
     expect(screen.getByRole('radio', { name: 'Месяц' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('button', { current: 'date' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { current: 'date' }).closest('li')).toHaveAttribute(
+      'data-selected',
+      'true',
+    )
   })
 
   it('normalizes invalid parameters without adding a history entry', async () => {

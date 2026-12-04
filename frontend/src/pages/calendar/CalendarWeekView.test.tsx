@@ -63,18 +63,16 @@ function renderWeek() {
 
 describe('calendar week view', () => {
   beforeEach(() => {
-    useSessionStore
-      .getState()
-      .signIn({
-        accessToken: 'week-test',
-        user: {
-          name: 'Анна',
-          birthDate: '2003-09-20',
-          chronotype: 'lark',
-          workStart: '08:00',
-          workEnd: '18:00',
-        },
-      })
+    useSessionStore.getState().signIn({
+      accessToken: 'week-test',
+      user: {
+        name: 'Анна',
+        birthDate: '2003-09-20',
+        chronotype: 'lark',
+        workStart: '08:00',
+        workEnd: '18:00',
+      },
+    })
     useSessionStore.setState({ timezone: 'Asia/Yekaterinburg' })
   })
   it('shows seven day columns with tasks, system blocks and free intervals in chronological order', async () => {
