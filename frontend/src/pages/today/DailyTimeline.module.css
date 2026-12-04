@@ -415,6 +415,10 @@ button.card:hover {
   visibility: hidden;
 }
 
+:global(:root:not([data-theme='light'])) .slot[data-kind='break'][data-size='tiny'] .card {
+  background: linear-gradient(var(--slot-soft), var(--slot-soft)), var(--bg-base);
+}
+
 .slot[data-kind='lunch'] .card,
 .free {
   border: 1px dashed var(--border-strong);
