@@ -141,7 +141,9 @@ describe('routes', () => {
       initialEntries: ['/calendar?date=2026-11-06#week'],
     })
     renderWithProviders(<RouterProvider router={router} />)
-    expect(await screen.findByRole('heading', { name: 'Календарь' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '2–8 ноября' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Неделя' })).toBeChecked()
+    expect(screen.getByLabelText('Выбрать дату')).toHaveValue('2026-11-06')
     expect(router.state.location.pathname).toBe('/calendar')
     expect(new URLSearchParams(router.state.location.search).get('date')).toBe('2026-11-06')
     expect(new URLSearchParams(router.state.location.search).get('view')).toBe('week')
