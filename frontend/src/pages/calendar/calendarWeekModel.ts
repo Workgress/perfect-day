@@ -1,8 +1,47 @@
 import { localDateTime } from '@/shared/lib/dateTime'
 import type { CalendarDay, CalendarInterval } from '@/shared/model/calendar'
 import { calendarDateLabel, calendarPeriodLabel } from './calendarNavigation'
+import type { SessionUser } from '@/stores/session'
 
 export const WEEK_PIXELS_PER_MINUTE = 72 / 60
+export function weekNonWorkingIntervals(
+  date: string,
+  user: SessionUser | null,
+  range: { start: number; end: number },
+) {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay() || 7
+  const workDays = user?.workDays ?? [1, 2, 3, 4, 5]
+  const start = clockMinutes(user?.workStart ?? '08:00')
+  const end = clockMinutes(user?.workEnd ?? '18:00')
+  const sleep = clockMinutes(user?.sleepTime ?? '23:00')
+  const wake = clockMinutes(user?.wakeTime ?? '07:00')
+  const awake =
+    sleep > wake
+      ? [[wake, sleep]]
+      : [
+          [0, sleep],
+          [wake, 1440],
+        ]
+  const work = workDays.includes(weekday)
+    ? awake
+        .map(([from, to]) => ({
+          start: Math.max(start, from, range.start),
+          end: Math.min(end, to, range.end),
+        }))
+        .filter((window) => window.start < window.end)
+    : []
+  const shaded: { start: number; end: number }[] = []
+  let cursor = range.start
+  for (const window of work) {
+    if (cursor < window.start) shaded.push({ start: cursor, end: window.start })
+    cursor = Math.max(cursor, window.end)
+  }
+  if (cursor < range.end) shaded.push({ start: cursor, end: range.end })
+  return shaded.map((window) => ({
+    top: (window.start - range.start) * WEEK_PIXELS_PER_MINUTE,
+    height: (window.end - window.start) * WEEK_PIXELS_PER_MINUTE,
+  }))
+}
 export function clockMinutes(clock: string) {
   const [hours, minutes] = clock.split(':').map(Number)
   return hours * 60 + minutes

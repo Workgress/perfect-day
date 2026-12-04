@@ -71,6 +71,19 @@ describe('calendar date controls', () => {
       'true',
     )
   })
+  it('uses the updated timezone across the date boundary when returning to Today', async () => {
+    useSessionStore.setState({ timezone: 'Pacific/Kiritimati' })
+    renderCalendar('/calendar?date=2026-01-01&view=month')
+    await userEvent.click(screen.getByRole('button', { name: 'Сегодня' }))
+    const first = localDate(new Date(), 'Pacific/Kiritimati')
+    expect(screen.getByLabelText('Выбрать дату')).toHaveValue(first)
+    act(() => useSessionStore.setState({ timezone: 'Etc/GMT+12' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Сегодня' }))
+    const second = localDate(new Date(), 'Etc/GMT+12')
+    expect(second).not.toBe(first)
+    expect(screen.getByLabelText('Выбрать дату')).toHaveValue(second)
+    expect(screen.getByRole('radio', { name: 'Месяц' })).toHaveAttribute('aria-checked', 'true')
+  })
 
   it('normalizes invalid parameters without adding a history entry', async () => {
     const router = renderCalendar('/calendar?date=2026-02-30&view=unknown&source=link')

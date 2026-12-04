@@ -16,12 +16,12 @@ import { useCalendarPeriod } from './useCalendarPeriod'
 import { useCalendarBiorhythms } from './useCalendarBiorhythms'
 import { calendarCriticalLabel, useCalendarCriticalDays } from './useCalendarCriticalDays'
 import {
-  clockMinutes,
   decimalHours,
   WEEK_PIXELS_PER_MINUTE,
   weekIntervalStyle,
   weekMinute,
   weekTimeRange,
+  weekNonWorkingIntervals,
 } from './calendarWeekModel'
 import pageStyles from './CalendarPage.module.css'
 import styles from './CalendarWeekView.module.css'
@@ -72,8 +72,6 @@ export function CalendarWeekView({
       ? critical.data?.days.map((day) => [day.date, day])
       : [],
   )
-  const workStart = clockMinutes(user?.workStart ?? '08:00'),
-    workEnd = clockMinutes(user?.workEnd ?? '18:00')
   const range = weekTimeRange(
     state.days.map((day) => day.data),
     user?.workStart,
@@ -146,8 +144,6 @@ export function CalendarWeekView({
           style={
             {
               '--week-height': `${range.height}px`,
-              '--work-start-y': `${Math.max(0, workStart - range.start) * WEEK_PIXELS_PER_MINUTE}px`,
-              '--work-end-y': `${Math.max(0, workEnd - range.start) * WEEK_PIXELS_PER_MINUTE}px`,
             } as CSSProperties
           }
         >
@@ -266,6 +262,15 @@ export function CalendarWeekView({
                   ) : null}
                 </div>
                 <div className={styles.body}>
+                  {weekNonWorkingIntervals(day.date, user, range).map((interval) => (
+                    <div
+                      key={interval.top}
+                      className={styles.nonWorking}
+                      style={interval}
+                      data-calendar-non-working
+                      aria-hidden="true"
+                    />
+                  ))}
                   {state.loading ? (
                     <p className={styles.message}>Загружаем…</p>
                   ) : state.error ? (

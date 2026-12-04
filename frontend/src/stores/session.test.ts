@@ -1,6 +1,7 @@
 import { selectIsAuthenticated, selectUserName, useSessionStore } from './session'
 import { EMPTY_ONBOARDING } from '@/shared/model/onboarding'
 import type { ProfileDocument } from '@/shared/model/profile'
+import { settingsFixture } from '@/test/settingsFixture'
 
 const SESSION = { accessToken: 'secret-token', expiresIn: 900 }
 const PROFILE: ProfileDocument = {
@@ -16,6 +17,28 @@ function readPersisted() {
 }
 
 describe('session store', () => {
+  it('applies the complete server regime including disabled work days and lunch', () => {
+    const document = settingsFixture()
+    document.profile = {
+      ...document.profile,
+      work_days: [],
+      wake_time: '10:15:00',
+      lunch_duration_min: 0,
+    }
+    useSessionStore.getState().signIn(SESSION)
+    useSessionStore.getState().applyProfile(document)
+    expect(useSessionStore.getState().user).toMatchObject({
+      workDays: [],
+      wakeTime: '10:15',
+      lunchDurationMin: 0,
+      lunchStart: '12:00',
+      shortBreakDurationMin: 15,
+      longBreakDurationMin: 30,
+      shortBreakAfterMin: 90,
+      longBreakAfterMin: 120,
+      intensityGapMin: 10,
+    })
+  })
   it('starts without authorization and waits for server restoration', () => {
     expect(selectIsAuthenticated(useSessionStore.getState())).toBe(false)
     expect(useSessionStore.getState().status).toBe('restoring')

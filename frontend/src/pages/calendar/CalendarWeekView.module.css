@@ -219,22 +219,12 @@
     transparent 1px 72px
   );
 }
-.body::before,
-.body::after {
-  content: '';
+.nonWorking {
   position: absolute;
   left: 0;
   right: 0;
   pointer-events: none;
   background: var(--state-hover);
-}
-.body::before {
-  top: 0;
-  height: min(var(--work-start-y), 100%);
-}
-.body::after {
-  top: min(var(--work-end-y), 100%);
-  bottom: 0;
 }
 .column:last-child .body {
   box-shadow: none;

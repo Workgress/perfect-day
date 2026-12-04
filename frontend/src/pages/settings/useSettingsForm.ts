@@ -39,15 +39,17 @@ export function useSettingsForm(document: SettingsDocument, generation: number) 
       const patch = settingsPatch(snapshot, baseline)
       const response = await taskSessionRequest(generation, (signal) => saveSettings(patch, signal))
       if (response.id !== document.id) throw new Error('Сервер вернул настройки другого аккаунта.')
+      const planningKeys = [taskKeys.all(generation), scheduleKeys.all(generation), ['biorhythms']]
+      await Promise.all(planningKeys.map((queryKey) => client.cancelQueries({ queryKey })))
+      if (
+        useSessionStore.getState().generation !== generation ||
+        !useSessionStore.getState().accessToken
+      )
+        throw new DOMException('Сессия изменилась', 'AbortError')
       useSessionStore.getState().applyProfile(response)
       client.setQueryData([...PROFILE_QUERY_KEY, generation], response)
       client.setQueryData(['settings', generation], response)
-      for (const queryKey of [
-        taskKeys.all(generation),
-        scheduleKeys.all(generation),
-        ['biorhythms'],
-      ])
-        void client.invalidateQueries({ queryKey })
+      for (const queryKey of planningKeys) void client.invalidateQueries({ queryKey })
       return response
     },
     retry: false,

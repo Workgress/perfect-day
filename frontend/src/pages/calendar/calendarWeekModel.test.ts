@@ -6,10 +6,59 @@ import {
   weekIntervalStyle,
   weekMinute,
   weekTimeRange,
+  weekNonWorkingIntervals,
 } from './calendarWeekModel'
 import { calendarDates } from './calendarNavigation'
 
 describe('week calendar geometry', () => {
+  it('shades non-working days including an empty work-week', () => {
+    const user = { name: 'Анна', birthDate: null, chronotype: null, workDays: [1, 3] }
+    const range = { start: 480, end: 1140 }
+    expect(weekNonWorkingIntervals('2026-11-12', user, range)).toEqual([{ top: 0, height: 792 }])
+    expect(weekNonWorkingIntervals('2026-11-11', { ...user, workDays: [] }, range)).toEqual([
+      { top: 0, height: 792 },
+    ])
+  })
+  it('clips working hours by night sleep and waking time', () => {
+    expect(
+      weekNonWorkingIntervals(
+        '2026-11-11',
+        {
+          name: 'Анна',
+          birthDate: null,
+          chronotype: 'owl',
+          workStart: '08:00',
+          workEnd: '20:00',
+          sleepTime: '01:00',
+          wakeTime: '10:00',
+        },
+        { start: 480, end: 1260 },
+      ),
+    ).toEqual([
+      { top: 0, height: 144 },
+      { top: 864, height: 72 },
+    ])
+  })
+  it('handles sleep during the day without shading the remaining working intervals', () => {
+    expect(
+      weekNonWorkingIntervals(
+        '2026-11-11',
+        {
+          name: 'Анна',
+          birthDate: null,
+          chronotype: null,
+          workStart: '06:00',
+          workEnd: '22:00',
+          sleepTime: '12:00',
+          wakeTime: '16:00',
+        },
+        { start: 360, end: 1380 },
+      ),
+    ).toEqual([
+      { top: 432, height: 288 },
+      { top: 1152, height: 72 },
+    ])
+  })
   it('uses 72 pixels per hour and a two-pixel inset on both sides of each event', () => {
     const interval = { start_at: '2026-10-14T09:00:00+05:00', end_at: '2026-10-14T10:30:00+05:00' }
     expect(weekIntervalStyle(interval, '2026-10-14', 'Asia/Yekaterinburg', 480)).toEqual({

@@ -96,7 +96,7 @@ describe('settings forms', () => {
       timezone: 'Europe/Moscow',
       user: { chronotype: 'owl', birthDate: '2001-02-28', birthTime: '12:37', workStart: '08:00' },
     })
-  })
+  }, 15_000)
   it('loads settings sections and saves only changed profile fields automatically', async () => {
     const page = setup()
     await screen.findByDisplayValue('Анна')

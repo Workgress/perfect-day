@@ -6,13 +6,15 @@ import { useSessionStore } from '@/stores/session'
 import { getDayTasks } from '@/pages/today/useTodaySchedule'
 import { taskSessionRequest } from '@/pages/today/taskSessionRequest'
 import type { Task } from '@/shared/model/task'
+import { useCalendarProfile } from './useCalendarProfile'
 
 export function useCalendarPeriod(dates: string[], groupTasks = false) {
   const generation = useSessionStore((state) => state.generation)
+  const profile = useCalendarProfile()
   const from = dates[0]
   const to = dates.at(-1)!
   const period = useQuery({
-    queryKey: [...scheduleKeys.all(generation), 'calendar-period', from, to],
+    queryKey: [...scheduleKeys.all(generation), 'calendar-period', from, to, profile],
     queryFn: ({ signal }) =>
       taskSessionRequest(
         generation,
@@ -24,8 +26,8 @@ export function useCalendarPeriod(dates: string[], groupTasks = false) {
   const lists = useQueries({
     queries: (groupTasks ? [from] : dates).map((date) => ({
       queryKey: groupTasks
-        ? [...taskKeys.lists(generation), 'calendar-period', from, to]
-        : taskKeys.day(generation, date),
+        ? [...taskKeys.lists(generation), 'calendar-period', from, to, profile]
+        : [...taskKeys.day(generation, date), profile],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         taskSessionRequest(
           generation,

@@ -5,11 +5,13 @@ import { getTask } from '@/shared/api/tasks'
 import { useSessionStore } from '@/stores/session'
 import { getDayTasks } from '@/pages/today/useTodaySchedule'
 import { taskSessionRequest } from '@/pages/today/taskSessionRequest'
+import { useCalendarProfile } from './useCalendarProfile'
 
 export function useCalendarDay(date: string) {
   const generation = useSessionStore((state) => state.generation)
+  const profile = useCalendarProfile()
   const calendar = useQuery({
-    queryKey: [...scheduleKeys.all(generation), 'calendar-day', date],
+    queryKey: [...scheduleKeys.all(generation), 'calendar-day', date, profile],
     queryFn: ({ signal }) =>
       taskSessionRequest(
         generation,
@@ -19,7 +21,7 @@ export function useCalendarDay(date: string) {
     retry: false,
   })
   const tasks = useQuery({
-    queryKey: taskKeys.day(generation, date),
+    queryKey: [...taskKeys.day(generation, date), profile],
     queryFn: ({ signal }) =>
       taskSessionRequest(generation, (requestSignal) => getDayTasks(date, requestSignal), signal),
     retry: false,

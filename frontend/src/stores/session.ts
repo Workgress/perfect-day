@@ -15,6 +15,15 @@ export type SessionUser = {
   workStart?: string
   workEnd?: string
   sleepTime?: string
+  wakeTime?: string
+  workDays?: number[]
+  lunchStart?: string
+  lunchDurationMin?: number
+  shortBreakDurationMin?: number
+  longBreakDurationMin?: number
+  shortBreakAfterMin?: number
+  longBreakAfterMin?: number
+  intensityGapMin?: number
 }
 
 type SessionState = {
@@ -93,6 +102,15 @@ export const useSessionStore = create<SessionStore>()(
             workStart: profile?.work_start.slice(0, 5) ?? '08:00',
             workEnd: profile?.work_end.slice(0, 5) ?? '18:00',
             sleepTime: profile?.sleep_time.slice(0, 5) ?? '23:00',
+            wakeTime: profile?.wake_time?.slice(0, 5) ?? '07:00',
+            workDays: [...(profile?.work_days ?? [1, 2, 3, 4, 5])],
+            lunchStart: profile?.lunch_start?.slice(0, 5) ?? '12:00',
+            lunchDurationMin: profile?.lunch_duration_min ?? 60,
+            shortBreakDurationMin: profile?.short_break_duration_min ?? 15,
+            longBreakDurationMin: profile?.long_break_duration_min ?? 30,
+            shortBreakAfterMin: profile?.short_break_after_min ?? 90,
+            longBreakAfterMin: profile?.long_break_after_min ?? 120,
+            intensityGapMin: profile?.intensity_gap_min ?? 10,
           }
           const draft =
             state.ownerId === document.id
