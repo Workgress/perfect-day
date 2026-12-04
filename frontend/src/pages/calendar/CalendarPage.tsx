@@ -19,6 +19,7 @@ import {
 } from './calendarNavigation'
 import styles from './CalendarPage.module.css'
 import { CalendarDayView } from './CalendarDayView'
+import { CalendarWeekView } from './CalendarWeekView'
 
 export function CalendarPage() {
   const timezone = useSessionStore((state) => state.timezone)
@@ -135,6 +136,14 @@ export function CalendarPage() {
         </div>
         {view === 'day' ? (
           <CalendarDayView key={date} date={date} now={now} />
+        ) : view === 'week' ? (
+          <CalendarWeekView
+            key={dates[0]}
+            dates={dates}
+            selectedDate={date}
+            today={today}
+            onDaySelect={(day) => navigate(day, 'day')}
+          />
         ) : (
           <ul className={styles.dates} data-view={view} aria-label="Даты выбранного периода">
             {dates.map((day) => (

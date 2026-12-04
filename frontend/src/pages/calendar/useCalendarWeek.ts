@@ -1,0 +1,94 @@
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { getCalendarPeriod } from '@/shared/api/calendar'
+import { scheduleKeys, taskKeys } from '@/shared/api/planningKeys'
+import { getTask } from '@/shared/api/tasks'
+import { useSessionStore } from '@/stores/session'
+import { getDayTasks } from '@/pages/today/useTodaySchedule'
+import { taskSessionRequest } from '@/pages/today/taskSessionRequest'
+import type { Task } from '@/shared/model/task'
+
+export function useCalendarWeek(dates: string[]) {
+  const generation = useSessionStore((state) => state.generation)
+  const from = dates[0]
+  const to = dates.at(-1)!
+  const period = useQuery({
+    queryKey: [...scheduleKeys.all(generation), 'calendar-week', from, to],
+    queryFn: ({ signal }) =>
+      taskSessionRequest(
+        generation,
+        (requestSignal) => getCalendarPeriod(from, to, requestSignal),
+        signal,
+      ),
+    retry: false,
+  })
+  const lists = useQueries({
+    queries: dates.map((date) => ({
+      queryKey: taskKeys.day(generation, date),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        taskSessionRequest(generation, (requestSignal) => getDayTasks(date, requestSignal), signal),
+      retry: false,
+    })),
+  })
+  const listed = new Set(lists.flatMap((list) => list.data?.map((task) => task.id) ?? []))
+  const ids = new Set(
+    period.data?.days.flatMap((day) => [
+      ...(day.schedule?.slots.flatMap((slot) => (slot.task_id ? [slot.task_id] : [])) ?? []),
+      ...(day.schedule?.unscheduled.map((item) => item.task_id) ?? []),
+    ]),
+  )
+  const missing =
+    period.isSuccess &&
+    !period.isFetching &&
+    lists.every((list) => !list.isPending && !list.isFetching)
+      ? [...ids].filter((id) => !listed.has(id))
+      : []
+  const references = useQueries({
+    queries: missing.map((id) => ({
+      queryKey: taskKeys.detail(generation, id),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        taskSessionRequest(generation, (requestSignal) => getTask(id, requestSignal), signal),
+      retry: false,
+    })),
+  })
+  const tasks = new Map<string, Task>(
+    [
+      ...lists.flatMap((list) => list.data ?? []),
+      ...references.flatMap((item) => (item.data ? [item.data] : [])),
+    ].map((task) => [task.id, task]),
+  )
+  return {
+    data: period.data,
+    loading: period.isPending || period.isFetching,
+    error: period.error,
+    refresh: () =>
+      Promise.allSettled([
+        period.refetch(),
+        ...lists.map((list) => list.refetch()),
+        ...references.map((item) => item.refetch()),
+      ]),
+    days: dates.map((date, index) => {
+      const data = period.data?.days[index]
+      const needed = new Set([
+        ...(data?.schedule?.slots.flatMap((slot) => (slot.task_id ? [slot.task_id] : [])) ?? []),
+        ...(data?.schedule?.unscheduled.map((item) => item.task_id) ?? []),
+      ])
+      const referenced = references.filter((_, refIndex) => needed.has(missing[refIndex]))
+      const error = lists[index].error ?? referenced.find((item) => item.isError)?.error
+      return {
+        date,
+        data,
+        tasks: [...tasks.values()].filter(
+          (task) => task.planned_date === date || needed.has(task.id),
+        ),
+        loading:
+          lists[index].isPending ||
+          lists[index].isFetching ||
+          referenced.some((item) => item.isPending || item.isFetching) ||
+          (!error && [...needed].some((id) => !tasks.has(id))),
+        error,
+        refresh: () =>
+          Promise.allSettled([lists[index].refetch(), ...referenced.map((item) => item.refetch())]),
+      }
+    }),
+  }
+}

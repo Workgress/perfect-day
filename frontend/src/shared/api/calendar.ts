@@ -1,5 +1,10 @@
 import { isCalendarDate } from '@/shared/lib/dateTime'
-import type { CalendarDay, CalendarInterval, CalendarOccupancy } from '@/shared/model/calendar'
+import type {
+  CalendarDay,
+  CalendarInterval,
+  CalendarOccupancy,
+  CalendarPeriod,
+} from '@/shared/model/calendar'
 import { http } from './http'
 import { readSavedSchedule } from './planningValidation'
 
@@ -131,5 +136,82 @@ export async function getCalendarDay(date: string, signal?: AbortSignal) {
       cache: 'no-store',
     }),
     date,
+  )
+}
+
+function periodDates(from: string, to: string) {
+  if (from < '0001-01-01' || to > '9999-12-31' || !isCalendarDate(from) || !isCalendarDate(to))
+    throw new RangeError('Укажите даты YYYY-MM-DD.')
+  const count = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1
+  if (!Number.isInteger(count) || count < 1 || count > 42)
+    throw new RangeError('Выберите период от 1 до 42 дней.')
+  return Array.from({ length: count }, (_, index) =>
+    new Date(Date.parse(from) + index * 86_400_000).toISOString().slice(0, 10),
+  )
+}
+
+export function readCalendarPeriod(value: unknown, from: string, to: string): CalendarPeriod {
+  const dates = periodDates(from, to)
+  if (
+    !record(value) ||
+    value.detail !== 'full' ||
+    value.from_date !== from ||
+    value.to_date !== to ||
+    typeof value.timezone !== 'string' ||
+    !Array.isArray(value.days) ||
+    value.days.length !== dates.length
+  )
+    return invalid()
+  const rows = value.days
+  const days = dates.map((date, index) => {
+    const row: unknown = rows[index]
+    if (!record(row)) return invalid()
+    const saved = row.status === 'saved'
+    return readCalendarDay(
+      {
+        ...value,
+        from_date: date,
+        to_date: date,
+        days: [row],
+        saved_days: saved ? 1 : 0,
+        missing_days: saved ? 0 : 1,
+        occupancy: row.occupancy,
+      },
+      date,
+    )
+  })
+  const saved = days.filter((day) => day.status === 'saved').length
+  if (value.saved_days !== saved || value.missing_days !== days.length - saved) return invalid()
+  if (!saved) {
+    if (value.occupancy !== null) return invalid()
+  } else {
+    if (!occupancy(value.occupancy)) return invalid()
+    for (const field of ['capacity_min', 'busy_min', 'free_min'] as const)
+      if (
+        value.occupancy[field] !== days.reduce((sum, day) => sum + (day.occupancy?.[field] ?? 0), 0)
+      )
+        return invalid()
+  }
+  return {
+    from_date: from,
+    to_date: to,
+    timezone: value.timezone,
+    days,
+    saved_days: saved,
+    missing_days: days.length - saved,
+    occupancy: value.occupancy as CalendarOccupancy | null,
+  }
+}
+
+export async function getCalendarPeriod(from: string, to: string, signal?: AbortSignal) {
+  periodDates(from, to)
+  return readCalendarPeriod(
+    await http<unknown>('/schedule/period', {
+      query: { from, to, detail: 'full' },
+      signal,
+      cache: 'no-store',
+    }),
+    from,
+    to,
   )
 }

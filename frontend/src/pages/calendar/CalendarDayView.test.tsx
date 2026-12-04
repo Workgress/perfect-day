@@ -145,7 +145,7 @@ describe('calendar day schedule', () => {
     await act(() => router.navigate(-1))
     expect(await screen.findByRole('article', { name: /^Подготовка к экзамену/ })).toBeVisible()
   })
-  it('does not fetch day data while week or month is selected', async () => {
+  it('does not fetch day data while month is selected', async () => {
     const { request } = api()
     const router = createMemoryRouter([{ path: '/calendar', element: <CalendarPage /> }], {
       initialEntries: ['/calendar?date=2026-11-11&view=month'],

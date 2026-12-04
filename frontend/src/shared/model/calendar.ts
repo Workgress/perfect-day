@@ -21,3 +21,13 @@ export type CalendarDay = {
       free_windows: CalendarInterval[]
     }
 )
+
+export type CalendarPeriod = {
+  from_date: string
+  to_date: string
+  timezone: string
+  days: CalendarDay[]
+  saved_days: number
+  missing_days: number
+  occupancy: CalendarOccupancy | null
+}

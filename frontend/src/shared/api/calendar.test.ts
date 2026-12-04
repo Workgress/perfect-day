@@ -1,5 +1,6 @@
 import { calendarFixture, missingCalendarFixture } from '@/test/calendarFixture'
-import { getCalendarDay, readCalendarDay } from './calendar'
+import { getCalendarDay, readCalendarDay, readCalendarPeriod, getCalendarPeriod } from './calendar'
+import { calendarWeekFixture } from '@/test/calendarWeekFixture'
 
 describe('calendar day API', () => {
   it('reads the saved version and server-calculated free windows', () => {
@@ -45,5 +46,40 @@ describe('calendar day API', () => {
     })
     expect(init.method ?? 'GET').toBe('GET')
     expect(init.cache).toBe('no-store')
+  })
+})
+
+describe('calendar period API', () => {
+  it('reads seven ordered days and totals only saved schedules', () => {
+    const { response } = calendarWeekFixture()
+    const result = readCalendarPeriod(response, '2026-11-09', '2026-11-15')
+    expect(result.days).toHaveLength(7)
+    expect(result.saved_days).toBe(4)
+    expect(result.missing_days).toBe(3)
+    expect(result.occupancy?.busy_min).toBe(1080)
+    expect(result.days[1].occupancy).toBeNull()
+  })
+  it.each(['missing-day', 'order', 'totals', 'counts'] as const)(
+    'rejects inconsistent %s data',
+    (caseName) => {
+      const { response } = calendarWeekFixture()
+      if (caseName === 'missing-day') response.days.pop()
+      if (caseName === 'order') response.days.reverse()
+      if (caseName === 'totals') response.occupancy!.busy_min += 1
+      if (caseName === 'counts') response.saved_days = 7
+      expect(() => readCalendarPeriod(response, '2026-11-09', '2026-11-15')).toThrow()
+    },
+  )
+  it('requests the entire week in one read-only request', async () => {
+    const request = vi.fn(async () => Response.json(calendarWeekFixture().response))
+    vi.stubGlobal('fetch', request)
+    await getCalendarPeriod('2026-11-09', '2026-11-15')
+    const [url, init] = request.mock.calls[0] as unknown as [URL, RequestInit]
+    expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({
+      from: '2026-11-09',
+      to: '2026-11-15',
+      detail: 'full',
+    })
+    expect(init.method ?? 'GET').toBe('GET')
   })
 })
