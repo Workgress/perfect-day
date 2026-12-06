@@ -21,7 +21,7 @@ async def send_token_message(email: str, token: str, *, password_reset: bool = F
             "MAIL_USERNAME": settings.smtp_username,
             "MAIL_PASSWORD": settings.smtp_password,
             "MAIL_FROM": settings.smtp_from,
-            "MAIL_FROM_NAME": settings.app_name,
+            "MAIL_FROM_NAME": "Sunwise",
             "MAIL_PORT": settings.smtp_port,
             "MAIL_SERVER": settings.smtp_host,
             "MAIL_STARTTLS": settings.smtp_starttls,
@@ -38,9 +38,9 @@ async def send_token_message(email: str, token: str, *, password_reset: bool = F
     message = MessageSchema.model_validate(
         {
             "subject": (
-                "Сброс пароля — Идеальный День"
+                "Сброс пароля — Sunwise"
                 if password_reset
-                else "Подтвердите email — Идеальный День"
+                else "Подтвердите email — Sunwise"
             ),
             "recipients": [email],
             "subtype": "html",

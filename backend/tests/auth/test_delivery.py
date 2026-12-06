@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from celery.exceptions import Retry
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from kombu.exceptions import OperationalError
 
 from app.core.config import Env, Settings
@@ -61,7 +62,9 @@ async def test_email_uses_frontend_fragment_and_russian_template(
     monkeypatch: pytest.MonkeyPatch,
     reset: bool,
 ) -> None:
-    settings = Settings(_env_file=None, env=Env.TEST)
+    settings = Settings(
+        _env_file=None, env=Env.TEST, email_verification_ttl_hours=12, password_reset_ttl_min=30
+    )
     mailer = Mock()
     mailer.send_message = AsyncMock()
     factory = Mock(return_value=mailer)
@@ -85,6 +88,18 @@ async def test_email_uses_frontend_fragment_and_russian_template(
     )
     assert factory.call_args.args[0].MAIL_DEBUG == 0
     assert factory.call_args.args[0].VALIDATE_CERTS
+
+    environment = Environment(
+        loader=FileSystemLoader(email_worker.TEMPLATE_FOLDER),
+        undefined=StrictUndefined,
+        autoescape=True,
+    )
+    template = environment.get_template(mailer.send_message.call_args.kwargs["template_name"])
+    html = template.render(message.template_body)
+    expected_url = message.template_body["reset_url" if reset else "verification_url"]
+    assert f'href="{expected_url}"' in html
+    assert 'href=""' not in html
+    assert f"Ссылка действует {'30 мин.' if reset else '12 ч.'}" in html
 
 
 @pytest.mark.parametrize("reset", [False, True])
