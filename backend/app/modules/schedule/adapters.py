@@ -99,6 +99,57 @@ def saved_slots(schedule: Schedule | None, tasks: dict[UUID, Task]) -> tuple[Pla
     return tuple(result)
 
 
+def recover_saved_slots(
+    schedule: Schedule, tasks: dict[UUID, Task]
+) -> tuple[tuple[PlanSlot, ...], tuple[PlanSlot, ...]]:
+    """Explicit administrative recovery of orphaned completed history, without editing it.
+
+    Only intervals independently identified as completed in the saved summary qualify.
+    Missing task details are not invented. Their occupied time becomes a fixed system
+    interval in the new plan, including tasks completed ahead of their scheduled start.
+    """
+    orphaned = [
+        row for row in schedule.slots if row.kind == StoredSlotKind.TASK and row.task_id is None
+    ]
+    if not orphaned:
+        return saved_slots(schedule, tasks), ()
+    done = {
+        (datetime.fromisoformat(item["start_at"]), datetime.fromisoformat(item["end_at"]))
+        for item in schedule.summary.get("slot_preservations", [])
+        if item.get("kind") == "task" and item.get("preservation") == "done"
+    }
+    recovered = []
+    previous = []
+    for row in schedule.slots:
+        if row.kind == StoredSlotKind.TASK and row.task_id is None:
+            if (row.start_at, row.end_at) not in done:
+                raise AppError(409, "CONFLICT", "Для восстановления интервала не хватает истории")
+            recovered.append(
+                PlanSlot(
+                    "rest",
+                    Interval(row.start_at, row.end_at),
+                    preservation="system",
+                    reason_codes=("DELETED_TASK_HISTORY",),
+                    explanation="Сохранённый интервал удалённой выполненной задачи",
+                )
+            )
+            continue
+        if row.kind == StoredSlotKind.TASK and row.task_id not in tasks:
+            raise AppError(409, "CONFLICT", "Для сохранения истории не хватает данных задачи")
+        previous.append(
+            PlanSlot(
+                row.kind.value,
+                Interval(row.start_at, row.end_at),
+                TaskRef(task_id=row.task_id) if row.task_id is not None else None,
+                row.is_pinned,
+                score=float(row.score) if row.score is not None else None,
+                reason_codes=tuple(row.reason_codes),
+                explanation=row.explanation,
+            )
+        )
+    return tuple(previous), tuple(recovered)
+
+
 def with_started_interval(
     previous: tuple[PlanSlot, ...], task: PlanTask, interval: Interval
 ) -> tuple[PlanSlot, ...]:

@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.errors import AppError
@@ -17,6 +17,7 @@ from app.modules.schedule.models import (
     ScheduleSlot,
     ScheduleTrigger,
 )
+from app.modules.schedule.reader import ScheduleReader
 from app.modules.schedule.schemas import OnboardingRequest
 from app.modules.schedule.service import ScheduleService
 from app.modules.tasks.models import Task, TaskStatus
@@ -636,6 +637,58 @@ async def test_unplaced_scheduled_task_becomes_pending_after_replan(session: Asy
     assert result.plan.unscheduled
     task = await session.scalar(select(Task).where(Task.user_id == user.id))
     assert task is not None and task.status == TaskStatus.PENDING and task.version == 2
+
+
+async def test_explicit_recovery_preserves_orphaned_completed_time_in_new_version(
+    session: AsyncSession,
+) -> None:
+    user = await setup_user(session)
+    service = ScheduleService(session, CLOCK)
+    await service.complete(user.id, uuid4(), request())
+    task = await session.scalar(select(Task).where(Task.user_id == user.id))
+    assert task is not None
+    task.status = TaskStatus.DONE
+    task.completed_at = NOW
+    await session.flush()
+    await service.replan(user.id, DAY, ScheduleTrigger.STATUS_CHANGED)
+    row = (await service.repository.active(user.id, (DAY,)))[DAY]
+    broken_id = row.id
+    broken_version = row.version
+    slot = next(s for s in row.slots if s.task_id == task.id)
+    interval = (slot.start_at, slot.end_at)
+    # Reproduce a legacy SET NULL deletion. The new FK prohibits the original
+    # hard-delete path; nulling the slot explicitly emulates already damaged data.
+    await session.execute(
+        update(ScheduleSlot).where(ScheduleSlot.task_id == task.id).values(task_id=None)
+    )
+    await session.delete(task)
+    await session.flush()
+    with pytest.raises(AppError):
+        await ScheduleReader(session).get(user.id, DAY)
+    before_start = FrozenClock(interval[0] - timedelta(minutes=1))
+    await ScheduleService(session, before_start).replan(
+        user.id,
+        DAY,
+        ScheduleTrigger.MANUAL_EDIT,
+        expected_version=broken_version,
+        recover_orphaned_history=True,
+    )
+    result = await ScheduleReader(session).get(user.id, DAY)
+    assert result is not None and result.version == broken_version + 1
+    recovered = next(s for s in result.slots if "DELETED_TASK_HISTORY" in s.reason_codes)
+    assert recovered.kind == "rest" and recovered.task_id is None
+    assert (recovered.start_at, recovered.end_at) == interval
+    old = await session.get(Schedule, broken_id, populate_existing=True)
+    assert old is not None and not old.is_active
+    assert slot.task_id is None  # The old version is retained rather than rewritten.
+    # Later ordinary replans must retain the recovered time even before its start.
+    await ScheduleService(session, before_start).replan(user.id, DAY, ScheduleTrigger.MANUAL_EDIT)
+    repeated = await ScheduleReader(session).get(user.id, DAY)
+    assert repeated is not None
+    assert any(
+        (s.start_at, s.end_at) == interval and "DELETED_TASK_HISTORY" in s.reason_codes
+        for s in repeated.slots
+    )
 
 
 @pytest.mark.parametrize("lunch", [False, True])

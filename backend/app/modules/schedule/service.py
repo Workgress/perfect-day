@@ -23,6 +23,7 @@ from app.modules.planner.contracts import (
     PlanContext,
     PlanMode,
     PlanResult,
+    PlanSlot,
     PlanTask,
     ReplanResult,
     ScheduleBuilder,
@@ -39,6 +40,7 @@ from app.modules.schedule.adapters import (
     profile_snapshot,
     quantized_plan,
     quantized_slot,
+    recover_saved_slots,
     saved_slots,
     slot_row,
     stored_summary,
@@ -425,6 +427,7 @@ class ScheduleService:
         expected_version: int | None = None,
         started_interval: tuple[UUID, Interval] | None = None,
         reference_time: datetime | None = None,
+        recover_orphaned_history: bool = False,
     ) -> ReplanResult:
         async with self.mutation(user_id):
             state = await self.profiles.get_profile(user_id)
@@ -450,7 +453,12 @@ class ScheduleService:
             by_id = {row.id: row for row in rows}
             snapshots = {}
             for selected in days:
-                previous = saved_slots(active.get(selected), by_id)
+                saved = active.get(selected)
+                recovered: tuple[PlanSlot, ...] = ()
+                if recover_orphaned_history and saved is not None:
+                    previous, recovered = recover_saved_slots(saved, by_id)
+                else:
+                    previous = saved_slots(saved, by_id)
                 historical = {
                     slot.task.task_id
                     for slot in previous
@@ -471,7 +479,13 @@ class ScheduleService:
                     raise _error("CONFLICT", "Дата исторической задачи не совпадает с расписанием")
                 snapshots[selected] = (
                     PlanContext(
-                        profile, selected, now, tasks, "replan", allow_date_change=allow_date_change
+                        profile,
+                        selected,
+                        now,
+                        tasks,
+                        "replan",
+                        allow_date_change=allow_date_change,
+                        fixed_slots=recovered,
                     ),
                     previous,
                 )

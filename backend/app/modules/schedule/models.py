@@ -93,7 +93,9 @@ class ScheduleSlot(UUIDPkMixin, Base):
     )
 
     schedule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schedules.id", ondelete="CASCADE"))
-    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="NO ACTION", deferrable=True, initially="DEFERRED")
+    )
     kind: Mapped[SlotKind] = mapped_column(pg_enum(SlotKind, "slot_kind"))
     start_at: Mapped[dt.datetime]
     end_at: Mapped[dt.datetime]

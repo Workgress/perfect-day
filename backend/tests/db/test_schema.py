@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -170,16 +170,19 @@ async def test_break_slot_cannot_reference_task(session: AsyncSession) -> None:
         await make_slot(session, schedule, task, kind=SlotKind.BREAK)
 
 
-async def test_deleting_task_detaches_slot(session: AsyncSession) -> None:
+async def test_hard_deleting_referenced_task_is_rejected(session: AsyncSession) -> None:
     user = await make_user(session)
     task = await make_task(session, user)
     schedule = await make_schedule(session, user)
     slot = await make_slot(session, schedule, task)
 
-    await session.execute(delete(Task).where(Task.id == task.id))
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(text("SET CONSTRAINTS fk_schedule_slots_task_id_tasks IMMEDIATE"))
+            await session.execute(delete(Task).where(Task.id == task.id))
     await session.refresh(slot)
 
-    assert slot.task_id is None
+    assert slot.task_id == task.id
 
 
 async def test_deleting_user_cascades(session: AsyncSession) -> None:

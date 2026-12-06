@@ -72,7 +72,9 @@ def preserve_reservations(
     for slot in previous:
         retained: PlanSlot | None = None
         if slot.task is None:
-            if slot.interval.start <= context.now:
+            if slot.interval.start <= context.now or (
+                slot.kind == "rest" and "DELETED_TASK_HISTORY" in slot.reason_codes
+            ):
                 retained = replace(slot, preservation="system")
         else:
             task = tasks.get(slot.task)
