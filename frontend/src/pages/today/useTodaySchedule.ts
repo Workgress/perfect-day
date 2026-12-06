@@ -81,7 +81,10 @@ export function useTodaySchedule(
     schedule.data?.unscheduled.some((item) => deleted.has(item.task_id)) ||
     schedule.data?.slots.some(
       (slot) =>
-        slot.task_id && deleted.has(slot.task_id) && Date.parse(slot.start_at) > now.getTime(),
+        slot.task_id &&
+        deleted.has(slot.task_id) &&
+        !slot.reason_codes.includes('TASK_COMPLETED') &&
+        Date.parse(slot.start_at) > now.getTime(),
     ),
   )
   const loading =

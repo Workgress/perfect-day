@@ -84,6 +84,34 @@ const writes = (request: ReturnType<typeof mockApi>) =>
   request.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET')
 
 describe('saved tasks with the API', () => {
+  it('hides deletion for a completed task while keeping reopen available', async () => {
+    const request = mockApi(
+      () => failure('UNEXPECTED_WRITE'),
+      () => ({ ...task(), status: 'done', completed_at: '2026-12-07T00:00:00Z' }),
+    )
+    const { client } = setup()
+    await screen.findByRole('button', { name: 'Вернуть в работу' })
+    expect(screen.queryByRole('button', { name: 'Удалить задачу' })).not.toBeInTheDocument()
+    expect(writes(request)).toHaveLength(0)
+    client.clear()
+  })
+
+  it('blocks an open delete confirmation if the task becomes completed', async () => {
+    const request = mockApi(() => failure('UNEXPECTED_WRITE'))
+    const { client, generation } = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Удалить задачу' }))
+    act(() => {
+      client.setQueryData(taskKeys.detail(generation, task().id), {
+        ...task(),
+        status: 'done',
+        completed_at: '2026-12-07T00:00:00Z',
+      })
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Удалить' })).toBeDisabled())
+    expect(writes(request)).toHaveLength(0)
+    client.clear()
+  })
+
   it.each([false, true])(
     'shows a loading indicator until task data arrives (editing=%s)',
     async (editing) => {

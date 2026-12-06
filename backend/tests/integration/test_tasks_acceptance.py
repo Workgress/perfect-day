@@ -31,6 +31,7 @@ pytestmark = pytest.mark.docker
         ("patch", "patch"),
         ("patch", "complete"),
         ("complete", "skip"),
+        ("complete", "delete"),
         ("delete", "delete"),
         ("delete", "patch"),
     ],
@@ -245,5 +246,7 @@ async def test_default_handler_keeps_saved_schedules_unchanged(tasks_api: TasksA
     moved = await tasks_api.request("PATCH", path, {"version": 1, "planned_date": "2026-11-13"})
     assert moved.status_code == 200
     assert (await tasks_api.request("POST", f"{path}/complete", {"version": 2})).status_code == 200
-    assert (await tasks_api.request("DELETE", f"{path}?version=3")).status_code == 204
+    assert (await tasks_api.request("DELETE", f"{path}?version=3")).status_code == 409
+    assert (await tasks_api.request("POST", f"{path}/reopen", {"version": 3})).status_code == 200
+    assert (await tasks_api.request("DELETE", f"{path}?version=4")).status_code == 204
     assert await snapshot() == before

@@ -36,7 +36,9 @@ export function dailySchedule(
               kind: 'history' as const,
               task_id: null,
               is_pinned: false,
-              explanation: 'Задача удалена. Прошедший интервал сохранён в истории дня.',
+              explanation: slot.reason_codes.includes('TASK_COMPLETED')
+                ? 'Задача выполнена и удалена. Интервал сохранён в истории дня.'
+                : 'Задача удалена. Прошедший интервал сохранён в истории дня.',
             }
           : slot,
       ),

@@ -446,6 +446,23 @@ describe('today with the saved schedule API', () => {
     client.clear()
   })
 
+  it('renders a deleted completed task before its scheduled start without a stale warning', async () => {
+    const state = data()
+    const deleted = state.tasks[2]
+    const slot = state.saved.slots.find((item) => item.task_id === deleted.id)!
+    vi.setSystemTime(new Date(Date.parse(slot.start_at) - 60_000))
+    slot.reason_codes = ['PINNED_BY_USER', 'TASK_COMPLETED']
+    state.tasks = state.tasks.filter((task) => task.id !== deleted.id)
+    const request = api(state)
+    const { client } = setup()
+    const timeline = await ready()
+    expect(within(timeline).getByRole('article', { name: /Удалённая задача/ })).toBeVisible()
+    expect(screen.queryByText('Расписание устарело')).not.toBeInTheDocument()
+    expect(screen.queryByText('Не удалось загрузить план дня')).not.toBeInTheDocument()
+    expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    client.clear()
+  })
+
   it('offers recovery when deleting the last task leaves an orphaned unscheduled reference', async () => {
     const state = data()
     state.saved.slots = []

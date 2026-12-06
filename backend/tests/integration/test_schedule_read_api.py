@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import Response
@@ -369,6 +369,40 @@ async def test_crud_updates_are_visible_through_public_schedule_get(schedule_api
     final = (await get_schedule(api, TARGET)).json()
     assert final["version"] > destination["version"]
     assert task["id"] not in task_ids(final)
+
+
+async def test_completed_task_cannot_be_deleted_and_schedule_stays_readable(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    task = await create_task(api)
+    completed = await api.request("POST", f"/{task['id']}/complete", {"version": task["version"]})
+    assert completed.status_code == 200, completed.text
+    before = await snapshot(api)
+    removed = await api.request("DELETE", f"/{task['id']}?version={completed.json()['version']}")
+    assert removed.status_code == 409, removed.text
+    assert removed.json()["error"]["code"] == "TASK_COMPLETED_DELETE_FORBIDDEN"
+    assert await snapshot(api) == before
+    assert (await api.request("GET", f"/{task['id']}")).json() == completed.json()
+    response = await get_schedule(api)
+    assert response.status_code == 200, response.text
+    assert task["id"] in task_ids(response.json())
+    completed_slot = next(s for s in response.json()["slots"] if s["task_id"] == task["id"])
+    assert "TASK_COMPLETED" in completed_slot["reason_codes"]
+    async with AsyncSession(api.auth.engine) as session:
+        stored = await session.get(Task, UUID(task["id"]))
+        assert stored is not None and stored.deleted_at is None
+        period = await ScheduleReader(session).get_period(
+            api.user_id, CalendarPeriodQuery.model_validate({"from": DAY, "to": DAY})
+        )
+        assert period[0].schedule is not None
+
+    reopened = await api.request(
+        "POST", f"/{task['id']}/reopen", {"version": completed.json()["version"]}
+    )
+    assert reopened.status_code == 200, reopened.text
+    removed = await api.request("DELETE", f"/{task['id']}?version={reopened.json()['version']}")
+    assert removed.status_code == 204, removed.text
 
 
 async def test_two_authenticated_users_cannot_read_each_others_schedule(

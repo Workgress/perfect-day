@@ -159,6 +159,11 @@ class ScheduleReader:
         return self._read_schedule(row, plan)
 
     def _read_schedule(self, row: Schedule, plan: PlanResult) -> ScheduleReadResult:
+        completed = {
+            (slot.task.task_id, slot.interval.start, slot.interval.end)
+            for slot in plan.slots
+            if slot.task is not None and slot.preservation == "done"
+        }
         return ScheduleReadResult(
             id=row.id,
             planned_date=plan.day,
@@ -174,7 +179,18 @@ class ScheduleReader:
                     start_at=slot.start_at,
                     end_at=slot.end_at,
                     is_pinned=slot.is_pinned,
-                    reason_codes=tuple(slot.reason_codes),
+                    reason_codes=tuple(
+                        dict.fromkeys(
+                            [
+                                *slot.reason_codes,
+                                *(
+                                    ["TASK_COMPLETED"]
+                                    if (slot.task_id, slot.start_at, slot.end_at) in completed
+                                    else []
+                                ),
+                            ]
+                        )
+                    ),
                     explanation=slot.explanation,
                 )
                 for slot in row.slots

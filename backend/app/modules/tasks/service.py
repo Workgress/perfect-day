@@ -175,6 +175,12 @@ class TaskService:
                 if task.status is TaskStatus.SCHEDULED and changes.keys() & PLACEMENT_FIELDS:
                     changes["status"] = TaskStatus.PENDING
             elif operation == "deleted":
+                if task.status is TaskStatus.DONE:
+                    raise AppError(
+                        409,
+                        "TASK_COMPLETED_DELETE_FORBIDDEN",
+                        "Выполненную задачу нельзя удалить. Сначала верните её в работу.",
+                    )
                 changes = {"deleted_at": now}
             else:
                 values = self._status_values(task, operation, now)

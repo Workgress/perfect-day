@@ -186,7 +186,14 @@ async def patch_task(
     return await service.patch(user.id, task_id, body)
 
 
-@router.delete("/{task_id}", status_code=204, response_class=Response, summary="Удалить задачу")
+@router.delete(
+    "/{task_id}",
+    status_code=204,
+    response_class=Response,
+    summary="Удалить задачу",
+    description="Выполненную задачу удалить нельзя: 409 TASK_COMPLETED_DELETE_FORBIDDEN. "
+    "Сначала верните её в работу через reopen.",
+)
 async def delete_task(
     task_id: UUID,
     user: CurrentUser,

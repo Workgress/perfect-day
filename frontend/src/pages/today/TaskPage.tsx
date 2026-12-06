@@ -117,6 +117,8 @@ function TaskContent({
     retry: false,
     mutationFn: async () => {
       if (!task) throw new Error('Задача не загружена')
+      if (task.status === 'done')
+        throw new Error('Выполненную задачу нельзя удалить. Сначала верните её в работу.')
       try {
         return await taskSessionRequest(generation, (signal) => {
           return deleteTask(id, task.version, signal)
@@ -325,17 +327,19 @@ function TaskContent({
                   : actions.notice || (mutation.error ? apiError(mutation.error) : null))
         }
         deleteAction={
-          <div className={styles.deleteAction}>
-            <Button
-              variant="ghost"
-              size="s"
-              className={styles.deleteButton}
-              disabled={busy || actions.blocked || query.isError}
-              onClick={() => setConfirmation({ kind: 'delete', version: task.version })}
-            >
-              Удалить задачу
-            </Button>
-          </div>
+          task.status !== 'done' ? (
+            <div className={styles.deleteAction}>
+              <Button
+                variant="ghost"
+                size="s"
+                className={styles.deleteButton}
+                disabled={busy || actions.blocked || query.isError}
+                onClick={() => setConfirmation({ kind: 'delete', version: task.version })}
+              >
+                Удалить задачу
+              </Button>
+            </div>
+          ) : null
         }
       />
       {confirmation ? (
@@ -391,6 +395,7 @@ function TaskContent({
                 busy ||
                 actions.blocked ||
                 query.isError ||
+                (confirmation.kind === 'delete' && task.status === 'done') ||
                 confirmation.version !== task.version ||
                 (confirmation.kind === 'move' &&
                   (!actions.placementReady ||
