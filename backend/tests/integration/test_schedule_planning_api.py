@@ -88,6 +88,75 @@ async def test_imported_busy_is_explained_by_check_and_rechecked_by_task_command
     assert await snapshot(api) == before
 
 
+@pytest.mark.parametrize("protection", ["pinned", "started"])
+async def test_replan_http_preserves_external_conflict_and_returns_task_warning(
+    schedule_api: TasksAPI, protection: str
+) -> None:
+    api = schedule_api
+    task = await create_task(api)
+    original = (await get_schedule(api)).json()
+    own = next(item for item in original["slots"] if item["task_id"] == task["id"])
+    pinned = await api.request(
+        "POST",
+        f"/{task['id']}/pin",
+        {
+            "planned_date": str(DAY),
+            "start_at": own["start_at"],
+            "version": task["version"],
+            "schedule_versions": {str(DAY): original["version"]},
+        },
+    )
+    assert pinned.status_code == 200, pinned.text
+    plan = (await get_schedule(api)).json()
+    start, end = datetime.fromisoformat(own["start_at"]), datetime.fromisoformat(own["end_at"])
+    if protection == "started":
+        api.auth.app.dependency_overrides[get_clock] = lambda: FrozenClock(start)
+        started = await api.request(
+            "POST",
+            f"/{task['id']}/start-now",
+            {
+                "version": pinned.json()["version"],
+                "schedule_versions": {str(DAY): plan["version"]},
+            },
+        )
+        assert started.status_code == 200, started.text
+        plan = (await get_schedule(api)).json()
+    saved = next(item for item in plan["slots"] if item["task_id"] == task["id"])
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        session.add(
+            ImportedEvent(
+                user_id=api.user_id,
+                source_id="calendar",
+                external_id="conflict",
+                start_at=start,
+                end_at=end,
+            )
+        )
+    response = await call(
+        api,
+        "POST",
+        "replan",
+        {
+            "planned_date": str(DAY),
+            "schedule_version": plan["version"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = ScheduleReplanResponse.model_validate(response.json())
+    warning = next(
+        item for item in result.schedule.warnings if item.code == "EXTERNAL_EVENT_CONFLICT"
+    )
+    assert str(warning.task_id) == task["id"] and "Интервал задачи сохранён" in warning.message
+    assert all(str(change.task_id) != task["id"] for change in result.changes)
+    current = (await get_schedule(api)).json()
+    protected = next(item for item in current["slots"] if item["task_id"] == task["id"])
+    assert {key: value for key, value in protected.items() if key != "id"} == {
+        key: value for key, value in saved.items() if key != "id"
+    }
+    assert current["version"] == plan["version"] + 1
+    assert current["warnings"] == response.json()["schedule"]["warnings"]
+
+
 async def call(api: TasksAPI, method: str, path: str, body: Any = None):
     response = await api.auth.client.request(
         method,

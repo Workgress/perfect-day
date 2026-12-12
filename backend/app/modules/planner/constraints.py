@@ -5,7 +5,7 @@ from decimal import Decimal
 from itertools import pairwise
 from math import isfinite
 
-from app.core.time import LocalTimeError
+from app.core.time import LocalTimeError, parse_timezone
 from app.modules.planner.availability import regime_lunch_intervals, subtract_intervals
 from app.modules.planner.config import (
     CONTINUOUS_LONG_LIMIT_MINUTES,
@@ -23,6 +23,7 @@ from app.modules.planner.contracts import (
     PlanProfile,
     PlanSlot,
     PlanTask,
+    PlanWarning,
     TaskRef,
 )
 from app.modules.planner.time_grid import (
@@ -55,6 +56,7 @@ class PreparedDay:
     high_intensity_cap_min: int
     reserved_task_min: int
     reserved_high_intensity_min: int
+    warnings: tuple[PlanWarning, ...] = ()
 
     @property
     def slots(self) -> tuple[PlanSlot, ...]:
@@ -81,6 +83,12 @@ class PlacementCheck:
     @property
     def allowed(self) -> bool:
         return not self.reasons
+
+
+@dataclass(frozen=True, slots=True)
+class _BreakPlan:
+    slots: tuple[PlanSlot, ...] = ()
+    warnings: tuple[PlanWarning, ...] = ()
 
 
 def overlaps(left: Interval, right: Interval) -> bool:
@@ -190,7 +198,11 @@ def _validate_slots(context: PlanContext, grid: TimeGrid, slots: tuple[PlanSlot,
             raise ConstraintError(
                 "OUTSIDE_WORK_WINDOW", "Закрепление находится вне рабочего окна", slot.task
             )
-        if not historical and any(overlaps(slot.interval, busy) for busy in context.busy_intervals):
+        if (
+            not historical
+            and slot.preservation != "pinned"
+            and any(overlaps(slot.interval, busy) for busy in context.busy_intervals)
+        ):
             raise ConstraintError(
                 "EXTERNAL_INTERVAL_OCCUPIED", "Интервал занят внешним событием", slot.task
             )
@@ -268,12 +280,23 @@ def required_break_minutes(
     return required
 
 
+def _external_break_warning(task: TaskRef) -> PlanWarning:
+    return PlanWarning(
+        "EXTERNAL_BREAK_CONFLICT",
+        task=task,
+        message="Внешняя занятость не оставляет времени для обязательного "
+        "перерыва между сохранёнными задачами. Интервалы задач сохранены; "
+        "конфликт требует ручного разрешения.",
+        level="warning",
+    )
+
+
 def _breaks(
     context: PlanContext,
     slots: tuple[PlanSlot, ...],
     work_windows: tuple[Interval, ...],
     tasks: dict[TaskRef, PlanTask] | None = None,
-) -> tuple[PlanSlot, ...]:
+) -> _BreakPlan:
     if tasks is None:
         tasks = {task.ref: task for task in context.tasks}
     work = sorted(
@@ -281,36 +304,51 @@ def _breaks(
         key=lambda slot: slot.interval.start,
     )
     if not work:
-        return ()
+        return _BreakPlan()
     systems = tuple(slot for slot in slots if slot.kind != "task")
     result = []
+    warnings = []
     first_ref = work[0].task
     assert first_ref is not None
     continuous = tasks[first_ref].duration_min
+    external_continuity = False
     for left_slot, right_slot in pairwise(work):
         left_ref, right_ref = left_slot.task, right_slot.task
         assert left_ref is not None and right_ref is not None
         left, right = tasks[left_ref], tasks[right_ref]
         gap = right_slot.interval.start - left_slot.interval.end
+        free_gap = subtract_intervals(
+            (Interval(left_slot.interval.end, right_slot.interval.start),)
+            if gap > timedelta()
+            else (),
+            context.busy_intervals,
+        )
+        effective_gap = max((part.end - part.start for part in free_gap), default=timedelta())
+        both_preserved = left_slot.preservation is not None and right_slot.preservation is not None
         required = required_break_minutes(left, right, continuous, profile=context.profile)
         historical_right = (
             right_slot.preservation is not None and right_slot.interval.start <= context.now
         )
         if not historical_right and gap < required * MINUTE:
+            if external_continuity and both_preserved:
+                warnings.append(_external_break_warning(right.ref))
+                continuous += right.duration_min
+                continue
             raise ConstraintError(
                 "INSUFFICIENT_BREAK", "Недостаточный перерыв между задачами", right.ref
             )
         if required and not historical_right:
             break_start = left_slot.interval.end
             if context.busy_intervals:
-                free = subtract_intervals(
-                    (Interval(left_slot.interval.end, right_slot.interval.start),),
-                    context.busy_intervals,
-                )
                 available = next(
-                    (part for part in free if part.end - part.start >= required * MINUTE), None
+                    (part for part in free_gap if part.end - part.start >= required * MINUTE), None
                 )
                 if available is None:
+                    if both_preserved:
+                        warnings.append(_external_break_warning(right.ref))
+                        continuous += right.duration_min
+                        external_continuity = True
+                        continue
                     raise ConstraintError(
                         "INSUFFICIENT_BREAK",
                         "Внешняя занятость не оставляет времени для перерыва",
@@ -333,12 +371,50 @@ def _breaks(
                     result.append(
                         PlanSlot("break", interval, preservation="system", reason_codes=(reason,))
                     )
-        continuous = (
-            right.duration_min
-            if gap >= context.profile.short_break_duration_min * MINUTE
-            else continuous + right.duration_min
+        rested = effective_gap >= context.profile.short_break_duration_min * MINUTE
+        external_continuity = not rested and (
+            external_continuity or gap >= context.profile.short_break_duration_min * MINUTE
         )
-    return tuple(result)
+        continuous = right.duration_min if rested else continuous + right.duration_min
+    return _BreakPlan(tuple(result), tuple(warnings))
+
+
+def _external_warnings(
+    context: PlanContext, slots: tuple[PlanSlot, ...]
+) -> tuple[PlanWarning, ...]:
+    if not context.busy_intervals:
+        return ()
+    tz = parse_timezone(context.profile.timezone)
+    labels = {
+        "pinned": "Закреплённая задача",
+        "started": "Начатая задача",
+        "done": "Выполненная задача",
+        "past": "Исторический интервал задачи",
+    }
+    warnings = []
+    for slot in slots:
+        if slot.task is None or slot.preservation not in labels:
+            continue
+        busy = min(
+            (item for item in context.busy_intervals if overlaps(slot.interval, item)),
+            key=lambda item: (item.start, item.end),
+            default=None,
+        )
+        if busy is None:
+            continue
+        start, end = busy.start.astimezone(tz), busy.end.astimezone(tz)
+        clock_format = "%H:%M %z" if start.date() == end.date() else "%d.%m.%Y %H:%M %z"
+        warnings.append(
+            PlanWarning(
+                "EXTERNAL_EVENT_CONFLICT",
+                task=slot.task,
+                message=f"{labels[slot.preservation]} пересекается с импортированной занятостью "
+                f"с {start:{clock_format}} до {end:{clock_format}}. "
+                "Интервал задачи сохранён; конфликт требует ручного разрешения.",
+                level="warning",
+            )
+        )
+    return tuple(warnings)
 
 
 def prepare_day(
@@ -390,7 +466,8 @@ def prepare_day(
             slots.append(PlanSlot("rest", interval, preservation="system"))
     reserved = tuple(slots)
     _validate_slots(context, grid, reserved)
-    breaks = _breaks(context, reserved, grid.work_intervals)
+    break_plan = _breaks(context, reserved, grid.work_intervals)
+    breaks = break_plan.slots
     _validate_slots(context, grid, reserved + breaks)
     reserved = tuple(sorted(reserved, key=lambda slot: slot.interval.start))
     total, intense = _totals(context, reserved)
@@ -406,6 +483,7 @@ def prepare_day(
         high_intensity_cap_min=int(Decimal(HIGH_INTENSITY_CAP_MINUTES) * Decimal(str(load_factor))),
         reserved_task_min=total,
         reserved_high_intensity_min=intense,
+        warnings=(*_external_warnings(context, reserved), *break_plan.warnings),
     )
 
 
@@ -482,7 +560,7 @@ def _check_candidate(
         return PlacementCheck(tuple(reasons))
     prospective = (*occupied, PlanSlot("task", interval, task=task.ref))
     try:
-        breaks = _breaks(context, prospective, prepared.grid.work_intervals, tasks)
+        breaks = _breaks(context, prospective, prepared.grid.work_intervals, tasks).slots
     except ConstraintError as exc:
         return PlacementCheck((exc.code,))
     capacity = _capacity(
