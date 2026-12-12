@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.time import Clock, parse_timezone, to_utc
+from app.modules.imported_events.repository import ImportedEventRepository
 from app.modules.planner.constraints import ConstraintError
 from app.modules.planner.contracts import (
     FutureDay,
@@ -91,6 +92,7 @@ class ScheduleService:
         self.session = session
         self.clock = clock
         self.repository = ScheduleRepository(session)
+        self.imported_events = ImportedEventRepository(session)
         self.profiles = ProfileService(session, clock)
         self.builder = builder
 
@@ -223,7 +225,8 @@ class ScheduleService:
             PlanTask(TaskRef(task_index=index), task.type.value, task.duration_min, today)
             for index, task in enumerate(body.tasks)
         )
-        context = PlanContext(profile, today, now, tasks, mode)
+        busy = await self.imported_events.busy_by_day(user_id, (today,), profile.timezone)
+        context = PlanContext(profile, today, now, tasks, mode, busy_intervals=busy[today])
         try:
             grid = make_time_grid(context)
         except PlannerTimeError as exc:
@@ -450,6 +453,7 @@ class ScheduleService:
                 if slot.task_id is not None
             }
             rows = await self.repository.tasks(user_id, days, history)
+            busy = await self.imported_events.busy_by_day(user_id, days, profile.timezone)
             by_id = {row.id: row for row in rows}
             snapshots = {}
             for selected in days:
@@ -486,6 +490,7 @@ class ScheduleService:
                         "replan",
                         allow_date_change=allow_date_change,
                         fixed_slots=recovered,
+                        busy_intervals=busy[selected],
                     ),
                     previous,
                 )
@@ -511,6 +516,7 @@ class ScheduleService:
                                 else None,
                             ),
                         ),
+                        busy_intervals=ctx.busy_intervals,
                     )
                     for selected, (ctx, saved) in snapshots.items()
                     if selected != day
@@ -585,7 +591,7 @@ class ScheduleService:
                 row.moved_from_date = move.from_date
                 row.planned_date = move.to_date
                 changed_tasks.add(row.id)
-            saved = []
+            saved_versions = []
             for target in (plan, *plan.future_plans):
                 for change in target.status_changes:
                     assert change.task.task_id is not None
@@ -593,10 +599,10 @@ class ScheduleService:
                     if row.deleted_at is None:
                         row.status = TaskStatus(change.next)
                         changed_tasks.add(row.id)
-                saved.append(await self._save_plan(user_id, target, trigger))
-            saved[0].summary = {
-                **saved[0].summary,
-                "future_schedule_ids": [str(row.id) for row in saved[1:]],
+                saved_versions.append(await self._save_plan(user_id, target, trigger))
+            saved_versions[0].summary = {
+                **saved_versions[0].summary,
+                "future_schedule_ids": [str(row.id) for row in saved_versions[1:]],
             }
             for task_id in changed_tasks:
                 by_id[task_id].version += 1

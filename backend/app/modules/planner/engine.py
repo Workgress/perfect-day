@@ -79,6 +79,7 @@ class _CalculationCache:
                 snapshot.tasks,
                 "replan",
                 snapshot.fixed_slots,
+                busy_intervals=snapshot.busy_intervals,
             )
             prepared = prepare_day(base, load_factor=policy.load_factor)
             upper = summarize_day(prepared, required_breaks=())
@@ -305,6 +306,7 @@ def _find_target(
             proposed.tasks,
             "replan",
             proposed.fixed_slots,
+            busy_intervals=proposed.busy_intervals,
         )
         result = _build_schedule(probe, cache, require_complete=True)
         if not result.unscheduled and any(slot.task == task.ref for slot in result.slots):

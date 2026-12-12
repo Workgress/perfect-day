@@ -6,7 +6,7 @@ from itertools import pairwise
 from math import isfinite
 
 from app.core.time import LocalTimeError
-from app.modules.planner.availability import regime_lunch_intervals
+from app.modules.planner.availability import regime_lunch_intervals, subtract_intervals
 from app.modules.planner.config import (
     CONTINUOUS_LONG_LIMIT_MINUTES,
     CONTINUOUS_SHORT_LIMIT_MINUTES,
@@ -112,13 +112,17 @@ def _uncovered(interval: Interval, covered: tuple[PlanSlot, ...]) -> tuple[Inter
 
 
 def _capacity(
-    work: Interval | tuple[Interval, ...], slots: tuple[PlanSlot, ...], factor: float
+    work: Interval | tuple[Interval, ...],
+    slots: tuple[PlanSlot, ...],
+    factor: float,
+    busy_intervals: tuple[Interval, ...] = (),
 ) -> int:
     usable_us = 0
     systems = sorted(
         (slot for slot in slots if slot.kind != "task"), key=lambda slot: slot.interval.start
     )
-    for window in (work,) if isinstance(work, Interval) else work:
+    windows = (work,) if isinstance(work, Interval) else work
+    for window in subtract_intervals(windows, busy_intervals):
         cursor = window.start
         for slot in systems:
             start = max(window.start, slot.interval.start)
@@ -185,6 +189,10 @@ def _validate_slots(context: PlanContext, grid: TimeGrid, slots: tuple[PlanSlot,
         if not historical and not any(_inside(slot.interval, work) for work in grid.work_intervals):
             raise ConstraintError(
                 "OUTSIDE_WORK_WINDOW", "Закрепление находится вне рабочего окна", slot.task
+            )
+        if not historical and any(overlaps(slot.interval, busy) for busy in context.busy_intervals):
+            raise ConstraintError(
+                "EXTERNAL_INTERVAL_OCCUPIED", "Интервал занят внешним событием", slot.task
             )
         due = None if historical else deadline_boundary(task.deadline, context.profile.timezone)
         if not historical and due is not None and slot.interval.end > due:
@@ -293,9 +301,25 @@ def _breaks(
                 "INSUFFICIENT_BREAK", "Недостаточный перерыв между задачами", right.ref
             )
         if required and not historical_right:
+            break_start = left_slot.interval.end
+            if context.busy_intervals:
+                free = subtract_intervals(
+                    (Interval(left_slot.interval.end, right_slot.interval.start),),
+                    context.busy_intervals,
+                )
+                available = next(
+                    (part for part in free if part.end - part.start >= required * MINUTE), None
+                )
+                if available is None:
+                    raise ConstraintError(
+                        "INSUFFICIENT_BREAK",
+                        "Внешняя занятость не оставляет времени для перерыва",
+                        right.ref,
+                    )
+                break_start = available.start
             for window in work_windows:
-                start = max(left_slot.interval.end, context.now, window.start)
-                end = min(left_slot.interval.end + required * MINUTE, window.end)
+                start = max(break_start, context.now, window.start)
+                end = min(break_start + required * MINUTE, window.end)
                 if start >= end:
                     continue
                 for interval in _uncovered(Interval(start, end), systems):
@@ -358,6 +382,10 @@ def prepare_day(
             raise ConstraintError(
                 "INVALID_REST_INTERVAL", "Новый отдых должен находиться в доступном рабочем окне"
             )
+        if any(overlaps(interval, busy) for busy in context.busy_intervals):
+            raise ConstraintError(
+                "EXTERNAL_INTERVAL_OCCUPIED", "Отдых пересекается с внешней занятостью"
+            )
         if not any(slot.kind == "rest" and slot.interval == interval for slot in slots):
             slots.append(PlanSlot("rest", interval, preservation="system"))
     reserved = tuple(slots)
@@ -372,7 +400,9 @@ def prepare_day(
         reserved_slots=reserved,
         required_breaks=breaks,
         load_factor=float(load_factor),
-        capacity_min=_capacity(grid.work_intervals, reserved + breaks, load_factor),
+        capacity_min=_capacity(
+            grid.work_intervals, reserved + breaks, load_factor, context.busy_intervals
+        ),
         high_intensity_cap_min=int(Decimal(HIGH_INTENSITY_CAP_MINUTES) * Decimal(str(load_factor))),
         reserved_task_min=total,
         reserved_high_intensity_min=intense,
@@ -446,6 +476,8 @@ def _check_candidate(
         reasons.append("DEADLINE_EXCEEDED")
     if any(overlaps(interval, slot.interval) for slot in occupied):
         reasons.append("INTERVAL_OCCUPIED")
+    if any(overlaps(interval, busy) for busy in context.busy_intervals):
+        reasons.append("EXTERNAL_INTERVAL_OCCUPIED")
     if reasons:
         return PlacementCheck(tuple(reasons))
     prospective = (*occupied, PlanSlot("task", interval, task=task.ref))
@@ -453,7 +485,12 @@ def _check_candidate(
         breaks = _breaks(context, prospective, prepared.grid.work_intervals, tasks)
     except ConstraintError as exc:
         return PlacementCheck((exc.code,))
-    capacity = _capacity(prepared.grid.work_intervals, prospective + breaks, prepared.load_factor)
+    capacity = _capacity(
+        prepared.grid.work_intervals,
+        prospective + breaks,
+        prepared.load_factor,
+        context.busy_intervals,
+    )
     total = totals[0] + task.duration_min
     intense = totals[1] + (task.duration_min if task.kind in HIGH_INTENSITY_KINDS else 0)
     if total > capacity:
@@ -495,7 +532,12 @@ def summarize_day(
             task.duration_min for task in prepared.context.tasks if task.status != "skipped"
         ),
         planned_min=planned,
-        capacity_min=_capacity(prepared.grid.work_intervals, slots, prepared.load_factor),
+        capacity_min=_capacity(
+            prepared.grid.work_intervals,
+            slots,
+            prepared.load_factor,
+            prepared.context.busy_intervals,
+        ),
         high_intensity_min=intense,
         critical_level=critical_level,
         load_factor=prepared.load_factor,

@@ -9,6 +9,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -135,7 +136,7 @@ async def test_merge_upgrade_preserves_data_from_either_published_branch(
         await asyncio.to_thread(command.upgrade, alembic_config, "head")
         async with engine.connect() as connection:
             assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0012_merge_oauth_profile"
+                ScriptDirectory.from_config(alembic_config).get_current_head()
             )
             assert await connection.run_sync(_diff) == []
             user = (
@@ -336,7 +337,7 @@ async def test_upgrade_from_either_historical_0006_preserves_existing_data(
         async with engine.connect() as connection:
             assert (
                 await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0012_merge_oauth_profile"
+                == ScriptDirectory.from_config(alembic_config).get_current_head()
             )
             assert await connection.run_sync(_diff) == []
             assert (

@@ -22,6 +22,14 @@ def test_migration_revision_ids_are_unique_before_alembic_loads_them() -> None:
             and isinstance(node.target, ast.Name)
             and node.target.id == "revision"
         ]
+        declared.extend(
+            node.value
+            for node in module.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "revision" for target in node.targets
+            )
+        )
         assert len(declared) == 1, path.name
         revision = ast.literal_eval(declared[0])
         assert isinstance(revision, str)
@@ -33,7 +41,7 @@ def test_migration_revision_ids_are_unique_before_alembic_loads_them() -> None:
 
 def test_canonical_graph_keeps_planner_0006_and_places_task_change_after_it() -> None:
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_heads() == ["0012_merge_oauth_profile"]
+    assert script.get_heads() == ["0014_imported_events"]
     planner = script.get_revision("0006")
     tasks = script.get_revision("0007")
     assert planner is not None and tasks is not None
@@ -51,7 +59,11 @@ def test_canonical_graph_keeps_planner_0006_and_places_task_change_after_it() ->
     assert settings is not None and settings.down_revision == "0009"
     merged = script.get_revision("0012_merge_oauth_profile")
     assert merged is not None and set(merged.down_revision) == {"0010", "0011_oauth_registration"}
-    assert len(list(script.walk_revisions())) == 13
+    history = script.get_revision("0013_protect_schedule_history")
+    assert history is not None and history.down_revision == "0012_merge_oauth_profile"
+    events = script.get_revision("0014_imported_events")
+    assert events is not None and events.down_revision == "0013_protect_schedule_history"
+    assert len(list(script.walk_revisions())) == 15
 
 
 def test_profile_settings_migration_renders_defaults_constraints_and_downgrade() -> None:

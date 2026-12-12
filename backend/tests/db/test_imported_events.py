@@ -101,9 +101,10 @@ async def test_event_storage_rejects_invalid_rows(session: AsyncSession, invalid
     elif invalid == "external_id":
         values["external_id"] = ""
 
-    with pytest.raises(IntegrityError), session.begin_nested():
-        session.add(ImportedEvent(**values))
-        await session.flush()
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            session.add(ImportedEvent(**values))
+            await session.flush()
 
 
 async def test_event_identity_is_scoped_to_owner_and_calendar_and_deleted_with_owner(
