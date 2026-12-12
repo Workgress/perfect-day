@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "onboarding_completions",
     "task_replan_receipts",
     "external_identities",
+    "imported_events",
 }
 
 
