@@ -390,12 +390,16 @@ class ScheduleService:
             previous = saved_slots(schedule, {row.id: row for row in rows})
             if any(row.planned_date != body.planned_date for row in rows):
                 raise _error("CONFLICT", "Дата задачи не совпадает с сохранённым расписанием")
+            busy = await self.imported_events.busy_by_day(
+                user_id, (body.planned_date,), profile.timezone
+            )
             context = PlanContext(
                 profile,
                 body.planned_date,
                 to_utc(self.clock.now()),
                 tuple(task_snapshot(row) for row in rows),
                 "replan",
+                busy_intervals=busy[body.planned_date],
             )
             try:
                 bounds = make_time_grid(context).day_bounds

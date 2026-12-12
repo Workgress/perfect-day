@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time import FrozenClock
+from app.modules.imported_events.models import ImportedEvent
 from app.modules.schedule.models import ScheduleTrigger
 from app.modules.schedule.planning_schemas import (
     PlacementCheckResponse,
@@ -35,6 +36,56 @@ from tests.integration.test_schedule_read_api import tasks_api as tasks_api
 from tests.integration.test_tasks_api import NOW, TasksAPI
 
 pytestmark = pytest.mark.docker
+
+
+@pytest.mark.parametrize("operation", ["pin", "move", "start-now"])
+async def test_imported_busy_is_explained_by_check_and_rechecked_by_task_command(
+    schedule_api: TasksAPI, operation: str
+) -> None:
+    api = schedule_api
+    task = await create_task(api)
+    plan = (await get_schedule(api)).json()
+    own = next(slot for slot in plan["slots"] if slot["task_id"] == task["id"])
+    check = {
+        "task_id": task["id"],
+        "version": task["version"],
+        "planned_date": str(DAY),
+        "start_at": own["start_at"],
+        "end_at": own["end_at"],
+    }
+    allowed = await call(api, "POST", "check-placement", check)
+    assert allowed.status_code == 200 and allowed.json()["allowed"]
+    start, end = datetime.fromisoformat(own["start_at"]), datetime.fromisoformat(own["end_at"])
+    async with AsyncSession(api.auth.engine) as session, session.begin():
+        session.add(
+            ImportedEvent(
+                user_id=api.user_id,
+                source_id="calendar",
+                external_id="new-meeting",
+                start_at=start,
+                end_at=end,
+            )
+        )
+    before = await snapshot(api)
+    blocked = await call(api, "POST", "check-placement", check)
+    assert blocked.status_code == 200, blocked.text
+    refusal = PlacementCheckResponse.model_validate(blocked.json())
+    assert not refusal.allowed and len(refusal.reasons) == 1
+    assert refusal.reasons[0].code == "EXTERNAL_INTERVAL_OCCUPIED"
+    assert refusal.reasons[0].conflicting_task_id is None
+    assert "импортированным событием" in refusal.reasons[0].message
+    command = {"version": task["version"], "schedule_versions": {str(DAY): plan["version"]}}
+    if operation == "start-now":
+        api.auth.app.dependency_overrides[get_clock] = lambda: FrozenClock(start)
+    else:
+        command |= {"planned_date": str(DAY), "start_at": own["start_at"]}
+    response = await api.request("POST", f"/{task['id']}/{operation}", command)
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "TASK_MOVE_NOT_ALLOWED"
+    assert response.json()["error"]["details"]["reason_code"] == "EXTERNAL_INTERVAL_OCCUPIED"
+    assert response.json()["error"]["message"] == refusal.reasons[0].message
+    assert response.headers["cache-control"] == "no-store"
+    assert await snapshot(api) == before
 
 
 async def call(api: TasksAPI, method: str, path: str, body: Any = None):

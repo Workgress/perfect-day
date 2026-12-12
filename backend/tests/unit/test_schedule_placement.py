@@ -119,3 +119,45 @@ def test_explicit_reservations_are_checked_without_a_previous_schedule() -> None
     ctx = context(item, resident, now=at(7), fixed_slots=(fixed,))
     result = check_selected_placement(ctx, item, Interval(at(10), at(10, 30)), ())
     assert any(reason.conflicting_task_id == resident.ref.task_id for reason in result)
+
+
+def test_external_busy_refusal_explains_local_times_without_a_task_reference() -> None:
+    item = task()
+    ctx = context(item, now=at(7), busy_intervals=(Interval(at(9), at(10)),))
+    ctx = replace(ctx, profile=replace(ctx.profile, timezone="Asia/Yekaterinburg"))
+    result = check_selected_placement(ctx, item, Interval(at(9, 15), at(9, 45)), ())
+    assert len(result) == 1
+    assert result[0].code == "EXTERNAL_INTERVAL_OCCUPIED"
+    assert result[0].conflicting_task_id is None
+    assert result[0].message == (
+        "Интервал занят импортированным событием с 14:00 +0500 до 15:00 +0500."
+    )
+
+
+@pytest.mark.parametrize("hour, minute", [(8, 30), (10, 0)])
+def test_external_busy_allows_touching_endpoints(hour: int, minute: int) -> None:
+    item = task()
+    ctx = context(item, now=at(7), busy_intervals=(Interval(at(9), at(10)),))
+    start = at(hour, minute)
+    assert (
+        check_selected_placement(ctx, item, Interval(start, start + timedelta(minutes=30)), ())
+        == ()
+    )
+
+
+def test_external_busy_is_reported_when_critical_rest_is_also_unavailable() -> None:
+    item = task()
+    ctx = context(item, elapsed=644, now=at(7), busy_intervals=(Interval(at(8), at(18)),))
+    refusal = check_selected_placement(ctx, item, Interval(at(9), at(9, 30)), ())
+    assert [reason.code for reason in refusal] == ["EXTERNAL_INTERVAL_OCCUPIED"]
+
+
+def test_all_day_external_busy_message_includes_dates() -> None:
+    item = task()
+    busy = Interval(at(0), at(0) + timedelta(days=1))
+    ctx = context(item, now=at(7), busy_intervals=(busy,))
+    result = check_selected_placement(ctx, item, Interval(at(9), at(9, 30)), ())
+    assert result[0].message == (
+        "Интервал занят импортированным событием "
+        "с 14.11.2026 00:00 +0000 до 15.11.2026 00:00 +0000."
+    )

@@ -270,7 +270,8 @@ class TaskPlacementService:
                 raise AppError(
                     409, "SCHEDULE_RESULT_INCOMPLETE", "Сохранённый результат расписания неполон"
                 )
-            return True
+            if not starting:
+                return True
         protected = task.actual_start is not None or any(
             slot.interval.start <= now < slot.interval.end for slot in own
         )
@@ -301,7 +302,12 @@ class TaskPlacementService:
         )
         tasks = (*(task_snapshot(row) for row in target_rows if row.id != task.id), selected)
         profile = profile_snapshot(await self.scheduler.profiles.get_profile(user_id))
-        context = PlanContext(profile, body.planned_date, now, tasks, "replan")
+        busy = await self.scheduler.imported_events.busy_by_day(
+            user_id, (body.planned_date,), profile.timezone
+        )
+        context = PlanContext(
+            profile, body.planned_date, now, tasks, "replan", busy_intervals=busy[body.planned_date]
+        )
         try:
             bounds = make_time_grid(context).day_bounds
             if not bounds.start <= interval.start < interval.end <= bounds.end:

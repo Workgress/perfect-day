@@ -54,6 +54,20 @@ def selected_placement_refusals(
         return (
             PlacementRejection(code="DURATION_MISMATCH", message=MESSAGES["DURATION_MISMATCH"]),
         )
+    busy = next((busy for busy in context.busy_intervals if overlaps(busy, interval)), None)
+    if busy is not None:
+        tz = parse_timezone(context.profile.timezone)
+        start, end = busy.start.astimezone(tz), busy.end.astimezone(tz)
+        clock_format = "%H:%M %z" if start.date() == end.date() else "%d.%m.%Y %H:%M %z"
+        return (
+            PlacementRejection(
+                code="EXTERNAL_INTERVAL_OCCUPIED",
+                message=(
+                    "Интервал занят импортированным событием "
+                    f"с {start:{clock_format}} до {end:{clock_format}}."
+                ),
+            ),
+        )
     known = {item.ref: item for item in context.tasks}
     by_task = {slot.task: slot for slot in preserved if slot.task is not None}
     occupied = tuple(
