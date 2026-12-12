@@ -120,13 +120,15 @@ def selected_placement_refusals(
         occupied_intervals=(*tuple(slot.interval for slot in movable), interval),
     )
     if protected is not None:
-        placement_checker(prepared, placed_slots=movable)
+        placement_checker(prepared, placed_slots=movable, allow_existing_busy_conflicts=True)
         return ()
     codes: tuple[str, ...]
     if shortfall:
         codes = ("CRITICAL_REST_UNAVAILABLE",)
     else:
-        codes = check_placement(prepared, selected, interval, placed_slots=movable).reasons
+        codes = check_placement(
+            prepared, selected, interval, placed_slots=movable, allow_existing_busy_conflicts=True
+        ).reasons
     tz = parse_timezone(context.profile.timezone)
     refusals = []
     for code in codes:

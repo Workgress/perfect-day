@@ -161,3 +161,10 @@ def test_all_day_external_busy_message_includes_dates() -> None:
         "Интервал занят импортированным событием "
         "с 14.11.2026 00:00 +0000 до 15.11.2026 00:00 +0000."
     )
+
+
+def test_new_external_conflict_in_another_old_slot_does_not_block_a_free_selection() -> None:
+    selected, resident = task(), task(1)
+    previous = slot(resident, 14)
+    ctx = context(selected, resident, now=at(7), busy_intervals=(previous.interval,))
+    assert check_selected_placement(ctx, selected, Interval(at(10), at(10, 30)), (previous,)) == ()

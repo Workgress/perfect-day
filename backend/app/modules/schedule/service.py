@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.core.time import Clock, parse_timezone, to_utc
+from app.core.time import Clock, LocalTimeError, parse_timezone, to_utc
 from app.modules.imported_events.repository import ImportedEventRepository
 from app.modules.planner.constraints import ConstraintError
 from app.modules.planner.contracts import (
@@ -95,6 +95,17 @@ class ScheduleService:
         self.imported_events = ImportedEventRepository(session)
         self.profiles = ProfileService(session, clock)
         self.builder = builder
+
+    async def external_busy_by_day(
+        self, user_id: UUID, days: tuple[date, ...], timezone: str
+    ) -> dict[date, tuple[Interval, ...]]:
+        try:
+            return await self.imported_events.busy_by_day(user_id, days, timezone)
+        except (LocalTimeError, OverflowError) as exc:
+            code = exc.code if isinstance(exc, LocalTimeError) else "DATE_RANGE_UNSUPPORTED"
+            raise ProfileValidationError(
+                "planned_date", code, "Выбранная дата недоступна в часовом поясе профиля"
+            ) from exc
 
     async def lock_user(self, user_id: UUID) -> None:
         if not await self.repository.lock_user(user_id):
@@ -225,7 +236,7 @@ class ScheduleService:
             PlanTask(TaskRef(task_index=index), task.type.value, task.duration_min, today)
             for index, task in enumerate(body.tasks)
         )
-        busy = await self.imported_events.busy_by_day(user_id, (today,), profile.timezone)
+        busy = await self.external_busy_by_day(user_id, (today,), profile.timezone)
         context = PlanContext(profile, today, now, tasks, mode, busy_intervals=busy[today])
         try:
             grid = make_time_grid(context)
@@ -390,9 +401,7 @@ class ScheduleService:
             previous = saved_slots(schedule, {row.id: row for row in rows})
             if any(row.planned_date != body.planned_date for row in rows):
                 raise _error("CONFLICT", "Дата задачи не совпадает с сохранённым расписанием")
-            busy = await self.imported_events.busy_by_day(
-                user_id, (body.planned_date,), profile.timezone
-            )
+            busy = await self.external_busy_by_day(user_id, (body.planned_date,), profile.timezone)
             context = PlanContext(
                 profile,
                 body.planned_date,
@@ -457,7 +466,7 @@ class ScheduleService:
                 if slot.task_id is not None
             }
             rows = await self.repository.tasks(user_id, days, history)
-            busy = await self.imported_events.busy_by_day(user_id, days, profile.timezone)
+            busy = await self.external_busy_by_day(user_id, days, profile.timezone)
             by_id = {row.id: row for row in rows}
             snapshots = {}
             for selected in days:

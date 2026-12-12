@@ -302,7 +302,7 @@ class TaskPlacementService:
         )
         tasks = (*(task_snapshot(row) for row in target_rows if row.id != task.id), selected)
         profile = profile_snapshot(await self.scheduler.profiles.get_profile(user_id))
-        busy = await self.scheduler.imported_events.busy_by_day(
+        busy = await self.scheduler.external_busy_by_day(
             user_id, (body.planned_date,), profile.timezone
         )
         context = PlanContext(

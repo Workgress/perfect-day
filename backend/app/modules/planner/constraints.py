@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 from itertools import pairwise
@@ -493,13 +493,21 @@ def check_placement(
     interval: Interval,
     *,
     placed_slots: tuple[PlanSlot, ...] = (),
+    allow_existing_busy_conflicts: bool = False,
 ) -> PlacementCheck:
     """placed_slots holds accepted tasks; returned required_breaks replaces prior derived breaks."""
-    return placement_checker(prepared, placed_slots=placed_slots)(task, interval)
+    return placement_checker(
+        prepared,
+        placed_slots=placed_slots,
+        allow_existing_busy_conflicts=allow_existing_busy_conflicts,
+    )(task, interval)
 
 
 def placement_checker(
-    prepared: PreparedDay, *, placed_slots: tuple[PlanSlot, ...] = ()
+    prepared: PreparedDay,
+    *,
+    placed_slots: tuple[PlanSlot, ...] = (),
+    allow_existing_busy_conflicts: bool = False,
 ) -> Callable[[PlanTask, Interval], PlacementCheck]:
     """Validate one immutable accepted snapshot once, then evaluate many candidates.
 
@@ -507,7 +515,14 @@ def placement_checker(
     externally supplied snapshot, and summarize_day independently validates the final result.
     """
     occupied = prepared.reserved_slots + placed_slots
-    _validate_slots(prepared.context, prepared.grid, occupied)
+    # Manual checks use the saved placements until replan moves ordinary tasks.
+    # Only their old occupancy can conflict; the candidate still uses current busy time.
+    validation_context = (
+        replace(prepared.context, busy_intervals=())
+        if allow_existing_busy_conflicts
+        else prepared.context
+    )
+    _validate_slots(validation_context, prepared.grid, occupied)
     tasks = {task.ref: task for task in prepared.context.tasks}
     reserved = {slot.task for slot in occupied if slot.task is not None}
     totals = _totals(prepared.context, occupied)

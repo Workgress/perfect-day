@@ -100,6 +100,28 @@ def test_final_snapshot_validation_rejects_task_in_external_busy_time() -> None:
         summarize_day(prepared, placed_slots=(PlanSlot("task", Interval(at(9), at(10)), item.ref),))
 
 
+def test_allowing_old_busy_conflicts_never_exempts_a_new_candidate_or_final_plan() -> None:
+    selected, resident = task(kind="routine"), task(1, kind="routine")
+    busy = Interval(at(9), at(10))
+    prepared = prepare_day(context(selected, resident, busy_intervals=(busy,)))
+    old = PlanSlot("task", busy, resident.ref)
+    with pytest.raises(ConstraintError):
+        check_placement(prepared, selected, Interval(at(10), at(11)), placed_slots=(old,))
+    assert check_placement(
+        prepared,
+        selected,
+        Interval(at(10), at(11)),
+        placed_slots=(old,),
+        allow_existing_busy_conflicts=True,
+    ).allowed
+    refusal = check_placement(
+        prepared, selected, busy, placed_slots=(old,), allow_existing_busy_conflicts=True
+    )
+    assert "EXTERNAL_INTERVAL_OCCUPIED" in refusal.reasons
+    with pytest.raises(ConstraintError):
+        summarize_day(prepared, placed_slots=(old,))
+
+
 def test_replan_moves_future_task_away_from_new_external_event() -> None:
     item = task(kind="routine", status="scheduled")
     old = PlanSlot("task", Interval(at(9), at(10)), item.ref)

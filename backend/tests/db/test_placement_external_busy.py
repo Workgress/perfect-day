@@ -1,4 +1,4 @@
-from datetime import time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -7,17 +7,123 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.time import FrozenClock
 from app.modules.imported_events.models import ImportedEvent
+from app.modules.planner.contracts import Interval
+from app.modules.schedule.models import ScheduleTrigger
 from app.modules.schedule.planning_schemas import PlacementCheckRequest
 from app.modules.schedule.service import ScheduleService
 from app.modules.tasks.placement_schemas import TaskMoveRequest, TaskPinRequest, TaskStartNowRequest
 from app.modules.tasks.placement_service import TaskPlacementService
 from app.modules.users.models import UserProfile
-from tests.db.factories import make_task
+from app.modules.users.service import ProfileValidationError
+from tests.db.factories import make_schedule, make_slot, make_task
 from tests.db.test_schedule_service import DAY, setup_user
 from tests.db.test_task_pin import at, command, seed
 from tests.db.test_task_schedule_updates import snapshot
 
 pytestmark = pytest.mark.docker
+
+
+@pytest.mark.parametrize("operation", ["check", "replan", "pin"])
+@pytest.mark.parametrize(
+    "invalid_day, timezone, code",
+    [
+        (date.max, "UTC", "DATE_RANGE_UNSUPPORTED"),
+        (date(2011, 12, 30), "Pacific/Apia", "LOCAL_DATE_NONEXISTENT"),
+    ],
+)
+async def test_busy_day_boundary_errors_are_reported_as_validation_errors(
+    session: AsyncSession, operation: str, invalid_day: date, timezone: str, code: str
+) -> None:
+    user = await setup_user(session, completed=True)
+    profile = await session.get(UserProfile, user.id)
+    assert profile is not None
+    profile.timezone = timezone
+    task = await make_task(session, user, planned_date=invalid_day, type="routine", duration_min=30)
+    owner, task_id, version = user.id, task.id, task.version
+    await session.commit()
+    clock = FrozenClock(datetime(2000, 1, 1, tzinfo=UTC))
+    scheduler = ScheduleService(session, clock)
+    start = datetime.combine(invalid_day, time(10), UTC)
+    with pytest.raises(ProfileValidationError) as error:
+        if operation == "check":
+            async with session.begin():
+                await scheduler.check_placement(
+                    owner,
+                    PlacementCheckRequest(
+                        task_id=task_id,
+                        version=version,
+                        planned_date=invalid_day,
+                        start_at=start,
+                        end_at=start + timedelta(minutes=30),
+                    ),
+                )
+        elif operation == "replan":
+            async with session.begin():
+                await scheduler.replan(owner, invalid_day, ScheduleTrigger.MANUAL_EDIT)
+        else:
+            await TaskPlacementService(session, clock, scheduler).pin(
+                owner,
+                task_id,
+                TaskPinRequest(
+                    planned_date=invalid_day,
+                    start_at=start,
+                    version=version,
+                    schedule_versions={invalid_day: 0},
+                ),
+            )
+    assert error.value.code == code and error.value.field == "planned_date"
+
+
+async def test_manual_pin_can_use_free_time_when_another_old_placement_is_newly_busy(
+    session: AsyncSession,
+) -> None:
+    user = await setup_user(session, completed=True)
+    selected = await make_task(session, user, planned_date=DAY, type="routine", duration_min=30)
+    resident = await make_task(session, user, planned_date=DAY, type="routine", duration_min=30)
+    plan = await make_schedule(session, user, date=DAY)
+    await make_slot(session, plan, resident, start_at=at(14), end_at=at(14, 30))
+    busy = Interval(at(14), at(14, 30))
+    session.add(
+        ImportedEvent(
+            user_id=user.id,
+            source_id="calendar",
+            external_id="new-meeting",
+            start_at=busy.start,
+            end_at=busy.end,
+        )
+    )
+    owner, task_id, version = user.id, selected.id, selected.version
+    await session.commit()
+    clock = FrozenClock(at(7))
+    scheduler = ScheduleService(session, clock)
+    async with session.begin():
+        check = await scheduler.check_placement(
+            owner,
+            PlacementCheckRequest(
+                task_id=task_id,
+                version=version,
+                planned_date=DAY,
+                start_at=at(10),
+                end_at=at(10, 30),
+            ),
+        )
+        assert check.allowed
+    pinned = await TaskPlacementService(session, clock, scheduler).pin(
+        owner,
+        task_id,
+        TaskPinRequest(
+            planned_date=DAY, start_at=at(10), version=version, schedule_versions={DAY: 1}
+        ),
+    )
+    assert pinned.is_pinned and pinned.pinned_start == at(10)
+    async with session.begin():
+        current = (await scheduler.repository.active(owner, (DAY,)))[DAY]
+        assert current.version == 2
+        assert all(
+            slot.end_at <= busy.start or slot.start_at >= busy.end
+            for slot in current.slots
+            if slot.task_id is not None
+        )
 
 
 @pytest.mark.parametrize("operation", ["pin", "move", "start_now"])
