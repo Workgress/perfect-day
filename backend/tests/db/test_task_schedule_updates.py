@@ -50,7 +50,7 @@ async def active(session: AsyncSession, user_id: UUID) -> list[Schedule]:
         )
 
 
-async def test_creation_replans_and_returns_current_task_version(session: AsyncSession) -> None:
+async def test_creation_places_task_and_returns_current_task_version(session: AsyncSession) -> None:
     user_id, tasks = await service(session)
     created = await tasks.create(user_id, body())
     assert created.status == TaskStatus.SCHEDULED
@@ -302,6 +302,9 @@ async def test_concurrent_event_replays_are_processed_once(
     async with AsyncSession(engine, expire_on_commit=False) as session:
         tasks = TaskService(session, CLOCK, coordinator=ScheduleService(session, CLOCK))
         created = await tasks.create(committed_owner, body())
+        changed = await TaskService(session, CLOCK).patch(
+            committed_owner, created.id, TaskPatch(version=created.version, priority="high")
+        )
     change = TaskChanged(
         committed_owner,
         created.id,
@@ -309,7 +312,7 @@ async def test_concurrent_event_replays_are_processed_once(
         frozenset({"priority"}),
         TARGET,
         TARGET,
-        created.version,
+        changed.version,
         CLOCK.now(),
     )
 

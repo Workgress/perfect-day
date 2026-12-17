@@ -25,7 +25,13 @@ class TaskChangedHandler(Protocol):
 class TaskChangeCoordinator(Protocol):
     async def lock_user(self, user_id: UUID) -> None: ...
 
-    async def task_changed(self, event: TaskChanged) -> None: ...
+    async def task_changed(
+        self,
+        event: TaskChanged,
+        *,
+        start_at: datetime | None = None,
+        schedule_version: int | None = None,
+    ) -> None: ...
 
 
 async def task_changed(event: TaskChanged) -> None:

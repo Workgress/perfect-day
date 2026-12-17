@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
+from app.core.errors import AppError
 from app.core.time import parse_timezone
 from app.modules.planner.constraints import check_placement, overlaps, placement_checker
 from app.modules.planner.contracts import Interval, PlanContext, PlanSlot, PlanTask
@@ -113,17 +114,23 @@ def selected_placement_refusals(
         codes = ("CRITICAL_REST_UNAVAILABLE",)
     else:
         codes = check_placement(prepared, selected, interval, placed_slots=movable).reasons
-    tz = parse_timezone(context.profile.timezone)
+    return placement_refusals(context, interval, codes, (*prepared.slots, *movable))
+
+
+def placement_refusals(
+    context: PlanContext,
+    interval: Interval,
+    codes: tuple[str, ...],
+    occupied: tuple[PlanSlot, ...],
+) -> tuple[PlacementRejection, ...]:
     refusals = []
     for code in codes:
         message = MESSAGES.get(code, "Размещение нарушает ограничения расписания.")
         conflict = None
         if code == "INTERVAL_OCCUPIED":
-            conflict = next(
-                (slot for slot in (*prepared.slots, *movable) if overlaps(slot.interval, interval)),
-                None,
-            )
+            conflict = next((slot for slot in occupied if overlaps(slot.interval, interval)), None)
             if conflict is not None:
+                tz = parse_timezone(context.profile.timezone)
                 start, end = (
                     conflict.interval.start.astimezone(tz),
                     conflict.interval.end.astimezone(tz),
@@ -143,6 +150,24 @@ def selected_placement_refusals(
             )
         )
     return tuple(refusals)
+
+
+def placement_error(refusal: PlacementRejection, error_code: str) -> AppError:
+    conflict = refusal.conflict
+    if refusal.code != "INTERVAL_OCCUPIED" or conflict is None:
+        return AppError(409, error_code, refusal.message, {"reason_code": refusal.code})
+    return AppError(
+        409,
+        "INTERVAL_OCCUPIED",
+        refusal.message,
+        {
+            "reason_code": refusal.code,
+            "start_at": conflict.interval.start.isoformat().replace("+00:00", "Z"),
+            "end_at": conflict.interval.end.isoformat().replace("+00:00", "Z"),
+            "kind": conflict.kind,
+            "conflicting_task_id": str(conflict.task.task_id) if conflict.task else None,
+        },
+    )
 
 
 def check_selected_placement(

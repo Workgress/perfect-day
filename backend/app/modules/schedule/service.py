@@ -22,6 +22,7 @@ from app.modules.planner.contracts import (
     PlacementChange,
     PlanContext,
     PlanMode,
+    PlanProfile,
     PlanResult,
     PlanSlot,
     PlanTask,
@@ -47,6 +48,7 @@ from app.modules.schedule.adapters import (
     task_snapshot,
     with_started_interval,
 )
+from app.modules.schedule.creation import plan_task_creation
 from app.modules.schedule.models import (
     OnboardingCompletion,
     Schedule,
@@ -585,7 +587,7 @@ class ScheduleService:
                 row.moved_from_date = move.from_date
                 row.planned_date = move.to_date
                 changed_tasks.add(row.id)
-            saved = []
+            saved_plans = []
             for target in (plan, *plan.future_plans):
                 for change in target.status_changes:
                     assert change.task.task_id is not None
@@ -593,18 +595,68 @@ class ScheduleService:
                     if row.deleted_at is None:
                         row.status = TaskStatus(change.next)
                         changed_tasks.add(row.id)
-                saved.append(await self._save_plan(user_id, target, trigger))
-            saved[0].summary = {
-                **saved[0].summary,
-                "future_schedule_ids": [str(row.id) for row in saved[1:]],
+                saved_plans.append(await self._save_plan(user_id, target, trigger))
+            saved_plans[0].summary = {
+                **saved_plans[0].summary,
+                "future_schedule_ids": [str(row.id) for row in saved_plans[1:]],
             }
             for task_id in changed_tasks:
                 by_id[task_id].version += 1
             await self.session.flush()
             return ReplanResult(plan, tuple(changes))
 
+    async def _place_created_task(
+        self, event: TaskChanged, profile: PlanProfile, day: date, start_at: datetime | None
+    ) -> int:
+        active = (await self.repository.active(event.user_id, (day,))).get(day)
+        # Older plans can have slots without a stored summary.
+        saved = (
+            await self.repository.result(event.user_id, active.id)
+            if active is not None and active.summary
+            else None
+        )
+        if saved is not None and saved.timezone != profile.timezone:
+            raise _error(
+                "SCHEDULE_TIMEZONE_CONFLICT",
+                "Часовой пояс расписания отличается от пояса профиля. Обновите расписание.",
+            )
+        history = {
+            slot.task_id for slot in (active.slots if active else ()) if slot.task_id is not None
+        }
+        rows = await self.repository.tasks(event.user_id, (day,), history)
+        by_id = {row.id: row for row in rows}
+        if not history <= by_id.keys() or any(row.planned_date != day for row in rows):
+            raise _error("SCHEDULE_RESULT_INCOMPLETE", "Для сохранения плана не хватает данных")
+        snapshots = {row.id: task_snapshot(row) for row in rows}
+        context = PlanContext(profile, day, event.occurred_at, tuple(snapshots.values()), "replan")
+        try:
+            plan = plan_task_creation(
+                context,
+                snapshots[event.task_id],
+                saved.slots if saved else saved_slots(active, by_id),
+                start_at,
+                previous_unscheduled=saved.unscheduled if saved else (),
+            )
+        except ConstraintError as exc:
+            raise AppError(409, "CONFLICT", str(exc), {"reason_code": exc.code}) from exc
+        except PlannerTimeError as exc:
+            raise ProfileValidationError(
+                "planned_date", exc.code, "Проверьте рабочее время"
+            ) from exc
+        await self._save_plan(event.user_id, quantized_plan(plan), ScheduleTrigger.TASK_CREATED)
+        created = by_id[event.task_id]
+        if plan.status_changes:
+            created.status = TaskStatus.SCHEDULED
+            created.version += 1
+        return created.version
+
     async def task_changed(
-        self, event: TaskChanged, *, started_interval: Interval | None = None
+        self,
+        event: TaskChanged,
+        *,
+        started_interval: Interval | None = None,
+        start_at: datetime | None = None,
+        schedule_version: int | None = None,
     ) -> None:
         scope = task_replan_scope(event)
         if scope is None:
@@ -622,7 +674,18 @@ class ScheduleService:
             if current != event.version:
                 return
             state = await self.profiles.get_profile(event.user_id)
-            if state is not None and state.onboarding_completed_at is not None:
+            version = event.version
+            if event.operation == "created":
+                if state is not None and state.onboarding_completed_at is not None:
+                    day = scope.days[0]
+                    if schedule_version is not None:
+                        await self._check_schedule_versions(event.user_id, {day: schedule_version})
+                    version = await self._place_created_task(
+                        event, profile_snapshot(state), day, start_at
+                    )
+                elif start_at is not None:
+                    raise _error("ONBOARDING_REQUIRED", "Завершите настройку профиля")
+            elif state is not None and state.onboarding_completed_at is not None:
                 for day in scope.days:
                     if started_interval is None:
                         await self.replan(event.user_id, day, scope.trigger)
@@ -634,9 +697,7 @@ class ScheduleService:
                             started_interval=(event.task_id, started_interval),
                         )
             self.session.add(
-                TaskReplanReceipt(
-                    user_id=event.user_id, task_id=event.task_id, version=event.version
-                )
+                TaskReplanReceipt(user_id=event.user_id, task_id=event.task_id, version=version)
             )
             await self.session.flush()
 

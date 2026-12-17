@@ -38,7 +38,18 @@ Tasks = Annotated[TaskService, Depends(get_task_service)]
 Placement = Annotated[TaskPlacementService, Depends(get_task_placement_service)]
 
 
-@router.post("", status_code=201, response_model=TaskResponse, summary="Создать задачу")
+@router.post(
+    "",
+    status_code=201,
+    response_model=TaskResponse,
+    summary="Создать задачу без перераспределения расписания",
+    description=(
+        "Передайте start_at с явным UTC-смещением и schedule_version вместе, "
+        "чтобы сохранить выбранное время без закрепления. Версия 0 означает отсутствие плана. "
+        "Без этих полей сервер подбирает окно только для новой задачи в выбранный день. "
+        "Существующие задачи сохраняют время. Ошибка откатывает задачу и план."
+    ),
+)
 async def create_task(body: TaskCreate, user: CurrentUser, service: Tasks) -> TaskResponse:
     return await service.create(user.id, body)
 

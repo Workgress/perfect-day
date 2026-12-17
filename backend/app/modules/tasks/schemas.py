@@ -55,6 +55,7 @@ TaskDate = Annotated[date, BeforeValidator(_local_date)]
 TaskTimestamp = Annotated[AwareDatetime, BeforeValidator(_timestamp), AfterValidator(to_utc)]
 TaskDuration = Annotated[StrictInt, Field(ge=5, le=480)]
 TaskVersion = Annotated[StrictInt, Field(ge=1)]
+ScheduleVersion = Annotated[StrictInt, Field(ge=0)]
 QueryInteger = Annotated[StrictInt, BeforeValidator(_query_integer)]
 
 
@@ -68,6 +69,16 @@ class TaskCreate(BaseModel):
     duration_min: TaskDuration
     planned_date: TaskDate
     deadline: TaskTimestamp | None = None
+    start_at: TaskTimestamp | SkipJsonSchema[None] = None
+    schedule_version: ScheduleVersion | SkipJsonSchema[None] = None
+
+    @model_validator(mode="after")
+    def require_placement_fields_together(self) -> "TaskCreate":
+        if self.model_fields_set & {"start_at", "schedule_version"} and (
+            self.start_at is None or self.schedule_version is None
+        ):
+            raise ValueError("Для выбранного времени укажите start_at и schedule_version")
+        return self
 
 
 class TaskPatch(BaseModel):

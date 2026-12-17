@@ -476,6 +476,12 @@ def feasible_intervals(
     )
 
 
+def day_breaks(prepared: PreparedDay, placed_slots: tuple[PlanSlot, ...]) -> tuple[PlanSlot, ...]:
+    return _breaks(
+        prepared.context, prepared.reserved_slots + placed_slots, prepared.grid.work_intervals
+    )
+
+
 def summarize_day(
     prepared: PreparedDay,
     *,

@@ -2,7 +2,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
-from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -12,7 +11,7 @@ from app.modules.planner.constraints import ConstraintError
 from app.modules.planner.contracts import Interval, PlanContext
 from app.modules.planner.time_grid import PlannerTimeError, make_time_grid
 from app.modules.schedule.adapters import profile_snapshot, saved_slots, task_snapshot
-from app.modules.schedule.placement import PlacementRejection, selected_placement_refusals
+from app.modules.schedule.placement import placement_error, selected_placement_refusals
 from app.modules.schedule.service import ScheduleService
 from app.modules.tasks.events import TaskChanged, TaskChangedHandler, task_changed
 from app.modules.tasks.models import Task, TaskStatus
@@ -31,20 +30,6 @@ from app.modules.users.service import ProfileValidationError
 
 def _move_error(reason_code: str, message: str) -> AppError:
     return AppError(409, "TASK_MOVE_NOT_ALLOWED", message, {"reason_code": reason_code})
-
-
-def _placement_error(refusal: PlacementRejection) -> AppError:
-    if refusal.code != "INTERVAL_OCCUPIED" or refusal.conflict is None:
-        return _move_error(refusal.code, refusal.message)
-    conflict = refusal.conflict
-    details: dict[str, JsonValue] = {
-        "reason_code": refusal.code,
-        "start_at": conflict.interval.start.isoformat().replace("+00:00", "Z"),
-        "end_at": conflict.interval.end.isoformat().replace("+00:00", "Z"),
-        "kind": conflict.kind,
-        "conflicting_task_id": str(conflict.task.task_id) if conflict.task is not None else None,
-    }
-    return AppError(409, "INTERVAL_OCCUPIED", refusal.message, details)
 
 
 class TaskPlacementService:
@@ -320,5 +305,5 @@ class TaskPlacementService:
             refusal = next(
                 (item for item in refusals if item.code == "INTERVAL_OCCUPIED"), refusals[0]
             )
-            raise _placement_error(refusal)
+            raise placement_error(refusal, "TASK_MOVE_NOT_ALLOWED")
         return False

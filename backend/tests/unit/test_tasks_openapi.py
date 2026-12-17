@@ -38,6 +38,8 @@ def test_task_query_parameters_and_body_schemas_are_documented() -> None:
     assert version["in"] == "query" and version["required"]
     create = schema["components"]["schemas"]["TaskCreate"]
     assert set(create["required"]) == {"title", "type", "duration_min", "planned_date"}
+    assert create["properties"]["start_at"]["format"] == "date-time"
+    assert create["properties"]["schedule_version"]["minimum"] == 0
     assert create["additionalProperties"] is False
     patch = schema["components"]["schemas"]["TaskPatch"]
     assert patch["required"] == ["version"] and "status" not in patch["properties"]
