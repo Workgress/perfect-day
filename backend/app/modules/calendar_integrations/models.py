@@ -11,7 +11,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPkMixin
 
@@ -74,6 +74,7 @@ class ImportedCalendarEvent(UUIDPkMixin, TimestampMixin, Base):
     connection_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("calendar_connections.id", ondelete="CASCADE")
     )
+    connection: Mapped[CalendarConnection] = relationship(lazy="raise")
     calendar_id: Mapped[str]
     event_id: Mapped[str]
     occurrence_id: Mapped[str | None]

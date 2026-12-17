@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.time import Clock, parse_timezone, to_utc
+from app.modules.calendar_integrations.repository import CalendarRepository
 from app.modules.planner.constraints import ConstraintError
 from app.modules.planner.contracts import (
     FutureDay,
@@ -48,6 +49,7 @@ from app.modules.schedule.adapters import (
     task_snapshot,
     with_started_interval,
 )
+from app.modules.schedule.external import busy_intervals, external_events_by_day
 from app.modules.schedule.local_plan import plan_local_day, with_pin_state
 from app.modules.schedule.models import (
     OnboardingCompletion,
@@ -94,8 +96,17 @@ class ScheduleService:
         self.session = session
         self.clock = clock
         self.repository = ScheduleRepository(session)
+        self.calendars = CalendarRepository(session)
         self.profiles = ProfileService(session, clock)
         self.builder = builder
+
+    async def external_busy(
+        self, user_id: UUID, days: tuple[date, ...], timezone: str
+    ) -> dict[date, tuple[Interval, ...]]:
+        events = await external_events_by_day(
+            self.calendars, user_id, dict.fromkeys(days, timezone)
+        )
+        return {day: busy_intervals(items) for day, items in events.items()}
 
     async def lock_user(self, user_id: UUID) -> None:
         if not await self.repository.lock_user(user_id):
@@ -226,7 +237,8 @@ class ScheduleService:
             PlanTask(TaskRef(task_index=index), task.type.value, task.duration_min, today)
             for index, task in enumerate(body.tasks)
         )
-        context = PlanContext(profile, today, now, tasks, mode)
+        busy = await self.external_busy(user_id, (today,), profile.timezone)
+        context = PlanContext(profile, today, now, tasks, mode, busy_intervals=busy.get(today, ()))
         try:
             grid = make_time_grid(context)
         except PlannerTimeError as exc:
@@ -390,12 +402,14 @@ class ScheduleService:
             previous = saved_slots(schedule, {row.id: row for row in rows})
             if any(row.planned_date != body.planned_date for row in rows):
                 raise _error("CONFLICT", "Дата задачи не совпадает с сохранённым расписанием")
+            busy = await self.external_busy(user_id, (body.planned_date,), profile.timezone)
             context = PlanContext(
                 profile,
                 body.planned_date,
                 to_utc(self.clock.now()),
                 tuple(task_snapshot(row) for row in rows),
                 "replan",
+                busy_intervals=busy.get(body.planned_date, ()),
             )
             try:
                 bounds = make_time_grid(context).day_bounds
@@ -445,6 +459,7 @@ class ScheduleService:
                 else to_utc(reference_time if reference_time is not None else self.clock.now())
             )
             days = tuple(day + timedelta(days=i) for i in range(min(7, (date.max - day).days) + 1))
+            busy = await self.external_busy(user_id, days, profile.timezone)
             active = await self.repository.active(user_id, days)
             history = {
                 slot.task_id
@@ -489,6 +504,7 @@ class ScheduleService:
                         "replan",
                         allow_date_change=allow_date_change,
                         fixed_slots=recovered,
+                        busy_intervals=busy.get(selected, ()),
                     ),
                     previous,
                 )
@@ -514,6 +530,7 @@ class ScheduleService:
                                 else None,
                             ),
                         ),
+                        busy_intervals=ctx.busy_intervals,
                     )
                     for selected, (ctx, saved) in snapshots.items()
                     if selected != day
@@ -694,7 +711,15 @@ class ScheduleService:
         if not source_only and (event.operation == "created" or schedule_edit == "move"):
             selected = replace(snapshots[event.task_id], is_pinned=False, pinned_start=None)
             snapshots[event.task_id] = selected
-        context = PlanContext(profile, day, event.occurred_at, tuple(snapshots.values()), "replan")
+        busy = await self.external_busy(event.user_id, (day,), profile.timezone)
+        context = PlanContext(
+            profile,
+            day,
+            event.occurred_at,
+            tuple(snapshots.values()),
+            "replan",
+            busy_intervals=busy.get(day, ()),
+        )
         try:
             plan = plan_local_day(
                 context,

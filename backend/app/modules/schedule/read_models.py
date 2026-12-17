@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from app.core.time import parse_timezone, to_utc
+from app.modules.calendar_integrations.models import CalendarProvider
 from app.modules.planner.contracts import SlotKind
 from app.modules.tasks.schemas import TaskDate, TaskResponse
 
@@ -64,6 +65,19 @@ class ScheduleReadMove(ReadModel):
     reason_code: str
 
 
+class ExternalCalendarEvent(ReadModel):
+    id: UUID
+    provider: CalendarProvider
+    calendar_id: str
+    title: str
+    is_busy: bool
+    start_at: ReadTimestamp | None
+    end_at: ReadTimestamp | None
+    start_date: TaskDate | None
+    end_date: TaskDate | None
+    conflicting_task_ids: tuple[UUID, ...]
+
+
 class ScheduleReadResult(ReadModel):
     id: UUID
     planned_date: date
@@ -76,6 +90,9 @@ class ScheduleReadResult(ReadModel):
     metrics: ScheduleReadMetrics
     warnings: tuple[ScheduleReadWarning, ...]
     moves: tuple[ScheduleReadMove, ...]
+    external_events: tuple[ExternalCalendarEvent, ...] = Field(
+        default=(), exclude_if=lambda events: not events
+    )
 
     @model_validator(mode="after")
     def validate_timezone(self) -> "ScheduleReadResult":

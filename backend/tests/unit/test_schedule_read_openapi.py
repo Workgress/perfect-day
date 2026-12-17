@@ -15,7 +15,8 @@ def test_schedule_get_publishes_required_date_security_and_response() -> None:
         "$ref": "#/components/schemas/ScheduleReadResult"
     }
     response = schema["components"]["schemas"]["ScheduleReadResult"]
-    assert set(response["required"]) == set(ScheduleReadResult.model_fields)
+    assert set(response["required"]) == set(ScheduleReadResult.model_fields) - {"external_events"}
+    assert "external_events" in response["properties"]
     assert response["additionalProperties"] is False
     for status in (401, 403, 404, 409, 422, 500, 503):
         assert operation["responses"][str(status)]["content"]["application/json"]["schema"] == {

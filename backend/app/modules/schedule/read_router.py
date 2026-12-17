@@ -54,7 +54,7 @@ def get_calendar_period_query(
     summary="Расписание, занятость и свободные окна за период",
     description=(
         "От 1 до 42 локальных дат from/to включительно. detail=summary возвращает сводки, "
-        "detail=full добавляет сохранённые планы и свободные окна. "
+        "detail=full добавляет сохранённые планы, свободные окна и внешние события. "
         "День без плана: status=missing и null вместо расчётов, без генерации расписания. "
         "Рабочий режим берётся из текущего профиля и применяется в часовом поясе каждой "
         "сохранённой версии. Сохранённые системные интервалы также исключаются из ёмкости. "
@@ -83,7 +83,8 @@ async def read_calendar_period(
             raise AppError(409, "PROFILE_INCOMPLETE", "Проверьте параметры режима") from exc
         days = await reader.get_period(user.id, query)
         try:
-            return calendar_period(query, days, settings)
+            events = await reader.get_period_events(user.id, days, settings.timezone)
+            return calendar_period(query, days, settings, events)
         except (LocalTimeError, OverflowError) as exc:
             raise AppError(
                 422, "VALIDATION_ERROR", "Дата недоступна в часовом поясе плана"
@@ -99,7 +100,7 @@ async def read_calendar_period(
     response_model=ScheduleReadResult,
     summary="Прочитать сохранённое расписание на день",
     description=(
-        "Возвращает активную сохранённую версию в её часовом поясе, без генерации и пересчёта. "
+        "Возвращает активную сохранённую версию и внешние события в её дне, без пересчёта. "
         "Дата обязательна. День без задач возвращается как обычный план, включая системные "
         "интервалы. Ошибки: 404 SCHEDULE_NOT_FOUND, 409 ONBOARDING_REQUIRED, "
         "409 SCHEDULE_RESULT_INCOMPLETE, 422 VALIDATION_ERROR. "

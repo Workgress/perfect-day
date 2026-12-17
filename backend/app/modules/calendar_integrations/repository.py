@@ -22,6 +22,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
 
 from app.core.errors import AppError
 from app.core.time import to_utc
@@ -31,6 +32,7 @@ from app.modules.calendar_integrations.models import (
     CalendarProvider,
     ImportedCalendarEvent,
 )
+from app.modules.users.models import User
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -150,6 +152,8 @@ class CalendarRepository:
         )
 
     async def delete_connection(self, user_id: UUID, provider: CalendarProvider) -> bool:
+        # Serialize changes to imported occupancy with task placement and replanning.
+        await self.session.scalar(select(User.id).where(User.id == user_id).with_for_update())
         statement = (
             delete(CalendarConnection)
             .where(CalendarConnection.user_id == user_id, CalendarConnection.provider == provider)
@@ -241,7 +245,8 @@ class CalendarRepository:
         event = ImportedCalendarEvent
         statement = (
             select(event)
-            .join(CalendarConnection)
+            .join(event.connection)
+            .options(contains_eager(event.connection).load_only(CalendarConnection.provider))
             .where(
                 CalendarConnection.user_id == user_id,
                 _overlaps(start_at, end_at, start_date, end_date),

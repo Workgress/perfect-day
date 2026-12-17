@@ -200,11 +200,13 @@ class FutureDay:
     day: date
     tasks: tuple[PlanTask, ...] = ()
     fixed_slots: tuple[PlanSlot, ...] = ()
+    busy_intervals: tuple[Interval, ...] = ()
 
     def __post_init__(self) -> None:
         _day(self.day, "day")
         object.__setattr__(self, "tasks", tuple(self.tasks))
         object.__setattr__(self, "fixed_slots", tuple(self.fixed_slots))
+        object.__setattr__(self, "busy_intervals", tuple(self.busy_intervals))
         refs = {task.ref for task in self.tasks}
         if len(refs) != len(self.tasks):
             raise ValueError("Future task references must be unique")
@@ -233,6 +235,7 @@ class PlanContext:
     # Future-day probes construct their own context and keep the default profile lunch.
     include_profile_lunch: bool = True
     allow_date_change: bool = False
+    busy_intervals: tuple[Interval, ...] = ()
 
     def __post_init__(self) -> None:
         _day(self.day, "day")
@@ -240,6 +243,7 @@ class PlanContext:
         object.__setattr__(self, "tasks", tuple(self.tasks))
         object.__setattr__(self, "fixed_slots", tuple(self.fixed_slots))
         object.__setattr__(self, "future_days", tuple(self.future_days))
+        object.__setattr__(self, "busy_intervals", tuple(self.busy_intervals))
         if self.mode not in get_args(PlanMode.__value__):
             raise ValueError("Unknown planning mode")
         if type(self.include_profile_lunch) is not bool:

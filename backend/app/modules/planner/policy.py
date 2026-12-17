@@ -87,7 +87,10 @@ def prepare_policy_day(
         interval
         for interval in candidate_intervals(prepared.grid, 30)
         if not any(overlaps(interval, slot.interval) for slot in prepared.reserved_slots)
-        and not any(overlaps(interval, occupied) for occupied in occupied_intervals)
+        and not any(
+            overlaps(interval, occupied)
+            for occupied in (*occupied_intervals, *context.busy_intervals)
+        )
     )
     work = prepared.grid.work_window
     # At most two blocks: select jointly so the first choice cannot fragment the only

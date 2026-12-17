@@ -31,6 +31,22 @@ class PlacementRejection:
     code: str
     message: str
     conflict: PlanSlot | None = None
+    external_interval: Interval | None = None
+
+
+def external_placement_refusal(
+    context: PlanContext, candidate: Interval
+) -> PlacementRejection | None:
+    busy = next((item for item in context.busy_intervals if overlaps(candidate, item)), None)
+    if busy is None:
+        return None
+    timezone = parse_timezone(context.profile.timezone)
+    start, end = busy.start.astimezone(timezone), busy.end.astimezone(timezone)
+    return PlacementRejection(
+        "INTERVAL_OCCUPIED",
+        f"Интервал занят событием внешнего календаря с {start:%H:%M %z} до {end:%H:%M %z}.",
+        external_interval=busy,
+    )
 
 
 def require_movable_interval(
@@ -67,6 +83,9 @@ def selected_placement_refusals(
         return (
             PlacementRejection(code="DURATION_MISMATCH", message=MESSAGES["DURATION_MISMATCH"]),
         )
+    external_conflict = external_placement_refusal(context, interval)
+    if protected is None and external_conflict is not None:
+        return (external_conflict,)
     known = {item.ref: item for item in context.tasks}
     by_task = {slot.task: slot for slot in preserved if slot.task is not None}
     occupied = tuple(
@@ -166,7 +185,8 @@ def placement_refusals(
 
 def placement_error(refusal: PlacementRejection, error_code: str) -> AppError:
     conflict = refusal.conflict
-    if refusal.code != "INTERVAL_OCCUPIED" or conflict is None:
+    interval = conflict.interval if conflict is not None else refusal.external_interval
+    if refusal.code != "INTERVAL_OCCUPIED" or interval is None:
         return AppError(409, error_code, refusal.message, {"reason_code": refusal.code})
     return AppError(
         409,
@@ -174,10 +194,12 @@ def placement_error(refusal: PlacementRejection, error_code: str) -> AppError:
         refusal.message,
         {
             "reason_code": refusal.code,
-            "start_at": conflict.interval.start.isoformat().replace("+00:00", "Z"),
-            "end_at": conflict.interval.end.isoformat().replace("+00:00", "Z"),
-            "kind": conflict.kind,
-            "conflicting_task_id": str(conflict.task.task_id) if conflict.task else None,
+            "start_at": interval.start.isoformat().replace("+00:00", "Z"),
+            "end_at": interval.end.isoformat().replace("+00:00", "Z"),
+            "kind": conflict.kind if conflict is not None else "external_event",
+            "conflicting_task_id": str(conflict.task.task_id)
+            if conflict and conflict.task
+            else None,
         },
     )
 

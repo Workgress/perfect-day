@@ -1,5 +1,5 @@
-from collections.abc import Iterable
-from datetime import timedelta
+from collections.abc import Iterable, Mapping
+from datetime import date, timedelta
 
 from app.modules.planner.availability import regime_lunch_intervals, regime_work_intervals
 from app.modules.planner.contracts import Interval
@@ -14,6 +14,7 @@ from app.modules.schedule.calendar_schemas import (
     CalendarPeriodSummary,
     CalendarScheduleReference,
 )
+from app.modules.schedule.external import DayEvent, busy_intervals, read_external_events
 from app.modules.schedule.read_models import SchedulePeriodReadDay, ScheduleReadResult
 from app.modules.users.schemas import ProfileFields
 
@@ -64,7 +65,7 @@ def _occupancy(capacity: int, free: int) -> CalendarOccupancy:
 
 
 def day_occupancy(
-    schedule: ScheduleReadResult, profile: ProfileFields
+    schedule: ScheduleReadResult, profile: ProfileFields, external_busy: tuple[Interval, ...] = ()
 ) -> tuple[CalendarOccupancy, tuple[CalendarInterval, ...]]:
     day = schedule.planned_date
     work = regime_work_intervals(day, profile, timezone=schedule.timezone)
@@ -75,7 +76,14 @@ def day_occupancy(
     available = _subtract(work, blocks)
     free = _subtract(
         available,
-        (Interval(slot.start_at, slot.end_at) for slot in schedule.slots if slot.kind == "task"),
+        (
+            *external_busy,
+            *(
+                Interval(slot.start_at, slot.end_at)
+                for slot in schedule.slots
+                if slot.kind == "task"
+            ),
+        ),
     )
     return _occupancy(_minutes(available), _minutes(free)), tuple(
         CalendarInterval(start_at=item.start, end_at=item.end) for item in free
@@ -83,12 +91,16 @@ def day_occupancy(
 
 
 def calendar_period(
-    query: CalendarPeriodQuery, days: tuple[SchedulePeriodReadDay, ...], profile: ProfileFields
+    query: CalendarPeriodQuery,
+    days: tuple[SchedulePeriodReadDay, ...],
+    profile: ProfileFields,
+    external_events: Mapping[date, tuple[DayEvent, ...]] | None = None,
 ) -> CalendarPeriodResult:
     summaries: list[CalendarDaySummary] = []
     details: list[CalendarDayDetails] = []
     capacity = free = saved = 0
     for day in days:
+        events = external_events.get(day.date, ()) if external_events is not None else ()
         schedule = day.schedule
         reference = None
         occupancy = None
@@ -97,7 +109,7 @@ def calendar_period(
             reference = CalendarScheduleReference(
                 id=schedule.id, version=schedule.version, timezone=schedule.timezone
             )
-            occupancy, windows = day_occupancy(schedule, profile)
+            occupancy, windows = day_occupancy(schedule, profile, busy_intervals(events))
             capacity += occupancy.capacity_min
             free += occupancy.free_min
             saved += 1
@@ -109,7 +121,12 @@ def calendar_period(
         )
         if query.detail == "full":
             details.append(
-                CalendarDayDetails(**summary.model_dump(), schedule=schedule, free_windows=windows)
+                CalendarDayDetails(
+                    **summary.model_dump(),
+                    schedule=schedule,
+                    free_windows=windows,
+                    external_events=read_external_events(events, schedule),
+                )
             )
         else:
             summaries.append(summary)

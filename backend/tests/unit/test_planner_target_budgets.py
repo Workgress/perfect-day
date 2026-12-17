@@ -87,6 +87,20 @@ def test_skipped_resident_does_not_consume_the_target_budget() -> None:
     assert len(result.recommendations) == 1
 
 
+def test_target_probe_rejects_work_fragmented_by_an_external_event() -> None:
+    incoming = task(kind="routine", duration=30)
+    day = DAY + timedelta(days=1)
+    available = FutureDay(day)
+    ctx = context(incoming, now=at(20), future_days=(available,), allow_date_change=False)
+    ctx = replace(ctx, profile=replace(ctx.profile, work_end=time(9), lunch_duration_min=0))
+    assert [item.to_date for item in build_schedule(ctx).recommendations] == [day]
+
+    occupied = replace(
+        available, busy_intervals=(Interval(at(8, 15, day=day), at(8, 45, day=day)),)
+    )
+    assert not build_schedule(replace(ctx, future_days=(occupied,))).recommendations
+
+
 def test_failed_probe_is_not_reused_for_a_different_deadline() -> None:
     day = DAY + timedelta(days=1)
     blocked = task(kind="routine", duration=30, deadline=at(8, 30, day=day))

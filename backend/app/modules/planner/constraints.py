@@ -96,11 +96,11 @@ def _intersection(left: Interval, right: Interval) -> Interval | None:
     return Interval(start, end) if start < end else None
 
 
-def _uncovered(interval: Interval, covered: tuple[PlanSlot, ...]) -> tuple[Interval, ...]:
+def _uncovered(interval: Interval, covered: tuple[Interval, ...]) -> tuple[Interval, ...]:
     cursor = interval.start
     result = []
-    for slot in sorted(covered, key=lambda item: item.interval.start):
-        part = _intersection(interval, slot.interval)
+    for block in sorted(covered, key=lambda item: item.start):
+        part = _intersection(interval, block)
         if part is None or part.end <= cursor:
             continue
         if cursor < part.start:
@@ -112,17 +112,21 @@ def _uncovered(interval: Interval, covered: tuple[PlanSlot, ...]) -> tuple[Inter
 
 
 def _capacity(
-    work: Interval | tuple[Interval, ...], slots: tuple[PlanSlot, ...], factor: float
+    work: Interval | tuple[Interval, ...],
+    slots: tuple[PlanSlot, ...],
+    factor: float,
+    busy: tuple[Interval, ...] = (),
 ) -> int:
     usable_us = 0
-    systems = sorted(
-        (slot for slot in slots if slot.kind != "task"), key=lambda slot: slot.interval.start
+    blocks = sorted(
+        (*busy, *(slot.interval for slot in slots if slot.kind != "task")),
+        key=lambda interval: interval.start,
     )
     for window in (work,) if isinstance(work, Interval) else work:
         cursor = window.start
-        for slot in systems:
-            start = max(window.start, slot.interval.start)
-            end = min(window.end, slot.interval.end)
+        for block in blocks:
+            start = max(window.start, block.start)
+            end = min(window.end, block.end)
             if start >= end or end <= cursor:
                 continue
             if cursor < start:
@@ -274,7 +278,7 @@ def _breaks(
     )
     if not work:
         return ()
-    systems = tuple(slot for slot in slots if slot.kind != "task")
+    systems = (*context.busy_intervals, *(slot.interval for slot in slots if slot.kind != "task"))
     result = []
     first_ref = work[0].task
     assert first_ref is not None
@@ -372,7 +376,9 @@ def prepare_day(
         reserved_slots=reserved,
         required_breaks=breaks,
         load_factor=float(load_factor),
-        capacity_min=_capacity(grid.work_intervals, reserved + breaks, load_factor),
+        capacity_min=_capacity(
+            grid.work_intervals, reserved + breaks, load_factor, context.busy_intervals
+        ),
         high_intensity_cap_min=int(Decimal(HIGH_INTENSITY_CAP_MINUTES) * Decimal(str(load_factor))),
         reserved_task_min=total,
         reserved_high_intensity_min=intense,
@@ -444,7 +450,9 @@ def _check_candidate(
     )
     if due is not None and interval.end > due:
         reasons.append("DEADLINE_EXCEEDED")
-    if any(overlaps(interval, slot.interval) for slot in occupied):
+    if any(overlaps(interval, slot.interval) for slot in occupied) or any(
+        overlaps(interval, block) for block in context.busy_intervals
+    ):
         reasons.append("INTERVAL_OCCUPIED")
     if reasons:
         return PlacementCheck(tuple(reasons))
@@ -453,7 +461,12 @@ def _check_candidate(
         breaks = _breaks(context, prospective, prepared.grid.work_intervals, tasks)
     except ConstraintError as exc:
         return PlacementCheck((exc.code,))
-    capacity = _capacity(prepared.grid.work_intervals, prospective + breaks, prepared.load_factor)
+    capacity = _capacity(
+        prepared.grid.work_intervals,
+        prospective + breaks,
+        prepared.load_factor,
+        context.busy_intervals,
+    )
     total = totals[0] + task.duration_min
     intense = totals[1] + (task.duration_min if task.kind in HIGH_INTENSITY_KINDS else 0)
     if total > capacity:
@@ -501,7 +514,12 @@ def summarize_day(
             task.duration_min for task in prepared.context.tasks if task.status != "skipped"
         ),
         planned_min=planned,
-        capacity_min=_capacity(prepared.grid.work_intervals, slots, prepared.load_factor),
+        capacity_min=_capacity(
+            prepared.grid.work_intervals,
+            slots,
+            prepared.load_factor,
+            prepared.context.busy_intervals,
+        ),
         high_intensity_min=intense,
         critical_level=critical_level,
         load_factor=prepared.load_factor,

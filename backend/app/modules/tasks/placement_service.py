@@ -332,7 +332,15 @@ class TaskPlacementService:
         )
         tasks = (*(task_snapshot(row) for row in target_rows if row.id != task.id), selected)
         profile = profile_snapshot(await self.scheduler.profiles.get_profile(user_id))
-        context = PlanContext(profile, body.planned_date, now, tasks, "replan")
+        busy = await self.scheduler.external_busy(user_id, (body.planned_date,), profile.timezone)
+        context = PlanContext(
+            profile,
+            body.planned_date,
+            now,
+            tasks,
+            "replan",
+            busy_intervals=busy.get(body.planned_date, ()),
+        )
         try:
             bounds = make_time_grid(context).day_bounds
             if not bounds.start <= interval.start < interval.end <= bounds.end:

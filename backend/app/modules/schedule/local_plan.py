@@ -25,7 +25,12 @@ from app.modules.planner.policy import day_policy, prepare_policy_day
 from app.modules.planner.recommendations import day_recommendations
 from app.modules.planner.replan import preserve_reservations, with_profile_lunch
 from app.modules.planner.time_grid import candidate_intervals, make_time_grid
-from app.modules.schedule.placement import PlacementRejection, placement_error, placement_refusals
+from app.modules.schedule.placement import (
+    PlacementRejection,
+    external_placement_refusal,
+    placement_error,
+    placement_refusals,
+)
 
 
 def with_pin_state(slot: PlanSlot, is_pinned: bool) -> PlanSlot:
@@ -90,6 +95,9 @@ def plan_local_day(
                 "TASK_PLACEMENT_NOT_ALLOWED",
             )
         selected = Interval(start_at, start_at + duration)
+        external_conflict = external_placement_refusal(context, selected)
+        if external_conflict is not None:
+            raise placement_error(external_conflict, "TASK_PLACEMENT_NOT_ALLOWED")
 
     policy = day_policy(context.profile, context.day)
     occupied = tuple(slot.interval for slot in placed)
