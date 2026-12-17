@@ -1,6 +1,7 @@
 from enum import StrEnum
 from functools import lru_cache
 
+from cryptography.fernet import Fernet
 from pydantic import AnyHttpUrl, EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     yandex_oauth_client_id: str = ""
     yandex_oauth_client_secret: SecretStr = SecretStr("")
     yandex_oauth_redirect_uri: AnyHttpUrl | None = None
+    calendar_credentials_key: SecretStr | None = None
     smtp_host: str = "localhost"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_from: EmailStr = "noreply@example.com"
@@ -74,10 +76,20 @@ class Settings(BaseSettings):
                     raise ValueError("OAuth redirect URI требует HTTPS")
         return self
 
-    @field_validator("jwt_secret", mode="before")
+    @field_validator("jwt_secret", "calendar_credentials_key", mode="before")
     @classmethod
-    def empty_jwt_secret(cls, value: object) -> object:
+    def empty_secret(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("calendar_credentials_key")
+    @classmethod
+    def validate_calendar_credentials_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            try:
+                Fernet(value.get_secret_value())
+            except ValueError:
+                raise ValueError("CALENDAR_CREDENTIALS_KEY должен быть ключом Fernet") from None
+        return value
 
     @model_validator(mode="after")
     def require_deployed_jwt_secret(self) -> "Settings":
