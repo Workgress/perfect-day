@@ -1234,7 +1234,7 @@ Compose-конфигурация проверена; Docker-образ с produc
 
 | Метод и путь относительно `/api/v1` | Результат |
 | --- | --- |
-| GET `/calendar-integrations` | Массив объектов `{provider, status}`. Для Google возможны `not_configured`, `disconnected`, `connected`, `needs_reconnect` |
+| GET `/calendar-integrations` | Массив объектов `{provider, status}` для `google` и `yandex`. Возможные статусы `not_configured`, `disconnected`, `connected`, `needs_reconnect` |
 | POST `/calendar-integrations/google/oauth/start` | Без тела. Возвращает `{authorization_url}` и ставит временную cookie `calendar_oauth_google`. Клиент открывает возвращённый URL |
 | GET `/calendar-integrations/google/oauth/callback` | Принимает `state` и код или ошибку Google. По успеху возвращает `303` на `/settings#calendar_google_code=<код>`. Код фрагмента — одноразовое подтверждение на 90 секунд |
 | POST `/calendar-integrations/google/oauth/complete` | Принимает `{"code":"<код из фрагмента>"}` и завершает подключение в исходной сессии. Ответ `{provider:"google",status:"connected"}` |
@@ -1245,4 +1245,20 @@ Compose-конфигурация проверена; Docker-образ с produc
 
 Отказ в согласии даёт `400 CALENDAR_OAUTH_ACCESS_DENIED`. Просроченный, повторный или чужой код подключения даёт `400 CALENDAR_OAUTH_OPERATION_INVALID`. Без обоих прав чтения сервер отвечает `403 CALENDAR_SCOPE_REQUIRED`. При отзыве доступа API возвращает `409 CALENDAR_RECONNECT_REQUIRED`, а состояние подключения меняется на `needs_reconnect`. Временные сбои Google возвращают `503 CALENDAR_PROVIDER_UNAVAILABLE`.
 
-Серверный адаптер читает события выбранного Google Календаря за период до 42 дней, получает все страницы и разворачивает серии в отдельные экземпляры. В результате сохраняются исходные идентификаторы экземпляров, даты событий на весь день и признак занятости. Отменённые события пропускаются. Чтение событий доступно внутреннему сервису для последующего импорта. Запись событий, подключение Яндекса и интерфейс клиента относятся к следующим шагам. [Список календарей](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list) · [Чтение событий](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
+Серверный адаптер читает события выбранного Google Календаря за период до 42 дней, получает все страницы и разворачивает серии в отдельные экземпляры. В результате сохраняются исходные идентификаторы экземпляров, даты событий на весь день и признак занятости. Отменённые события пропускаются. Чтение событий доступно внутреннему сервису для последующего импорта. [Список календарей](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list) · [Чтение событий](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
+
+### 16.2. Подключение Яндекс Календаря
+
+Подключение работает через CalDAV. Пользователь вводит логин Яндекса и пароль приложения, созданный в Яндекс ID для Календаря. Вход в «Идеальный День» через Яндекс использует отдельное OAuth-подключение. Сервер проверяет доступ к списку календарей и шифрует логин и пароль через `CALENDAR_CREDENTIALS_KEY`. При пустом ключе общий маршрут статусов возвращает `not_configured` для `yandex`. [Настройка доступа к Яндекс Календарю](https://yandex.ru/support/yandex-360/customers/calendar/web/ru/data-exchange/synchronization/sync-desktop)
+
+| Метод и путь относительно `/api/v1` | Результат |
+| --- | --- |
+| POST `/calendar-integrations/yandex/connect` | Принимает `{"login":"<логин Яндекса>","app_password":"<пароль приложения>"}`. Ответ `{provider:"yandex",status:"connected"}` |
+| GET `/calendar-integrations/yandex/calendars` | Массив календарей `{id, name, timezone}`. `id` — URL ресурса CalDAV. `timezone` равен `null`, если Яндекс не вернул распознаваемый часовой пояс |
+| DELETE `/calendar-integrations/yandex` | Пустой `204`. Удаляет локальное подключение и связанные импортированные события |
+
+Все маршруты требуют действующий Bearer. Для POST и DELETE нужен доверенный Origin или Referer. Ответы имеют `Cache-Control: no-store` и `Referrer-Policy: no-referrer`.
+
+Если при подключении Яндекс отклоняет учётные данные, сервер возвращает `400 CALENDAR_INVALID_CREDENTIALS`. При отзыве доступа API возвращает `409 CALENDAR_RECONNECT_REQUIRED` и переводит текущее подключение в состояние `needs_reconnect`. Повторное подключение с действующим паролем приложения восстанавливает доступ. Временный сбой возвращает `503 CALENDAR_PROVIDER_UNAVAILABLE`. Некорректный или неполный ответ при чтении событий возвращает `502 CALENDAR_PROVIDER_RESPONSE_INVALID`.
+
+Внутренний сервис читает события выбранного календаря за период до 42 дней. Экземпляр повторяющегося события сохраняет исходный идентификатор повторения при переносе. События на весь день сохраняют календарные даты с исключающей верхней границей. Отменённые события пропускаются, а прозрачные события возвращаются с `is_busy: false`. Импорт с записью в БД и показом в расписании реализуется на следующих шагах. [Спецификация CalDAV](https://www.rfc-editor.org/rfc/rfc4791.html)

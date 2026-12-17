@@ -222,7 +222,8 @@ async def test_calendar_oauth_is_session_bound_and_keeps_tokens_server_side(goog
     assert stub.refreshes == 1
     assert (await api.client.delete(f"{BASE}/google", headers=headers)).status_code == 204
     assert (await api.client.get(BASE, headers=headers)).json() == [
-        {"provider": "google", "status": "disconnected"}
+        {"provider": "google", "status": "disconnected"},
+        {"provider": "yandex", "status": "disconnected"},
     ]
 
 
@@ -246,7 +247,8 @@ async def test_calendar_refresh_serializes_and_marks_revoked_access(google_api) 
     )
     assert stub.refreshes == 2
     assert (await api.client.get(BASE, headers=headers)).json() == [
-        {"provider": "google", "status": "needs_reconnect"}
+        {"provider": "google", "status": "needs_reconnect"},
+        {"provider": "yandex", "status": "disconnected"},
     ]
 
 
@@ -259,5 +261,6 @@ async def test_calendar_oauth_requires_both_read_permissions(google_api) -> None
     assert incomplete.status_code == 403
     assert incomplete.json()["error"]["code"] == "CALENDAR_SCOPE_REQUIRED"
     assert (await api.client.get(BASE, headers=headers)).json() == [
-        {"provider": "google", "status": "disconnected"}
+        {"provider": "google", "status": "disconnected"},
+        {"provider": "yandex", "status": "disconnected"},
     ]

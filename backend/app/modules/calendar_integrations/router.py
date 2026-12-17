@@ -31,6 +31,12 @@ from app.modules.calendar_integrations.google_oauth_state import (
 from app.modules.calendar_integrations.google_service import GoogleCalendarService
 from app.modules.calendar_integrations.models import CalendarConnection, CalendarProvider
 from app.modules.calendar_integrations.repository import CalendarRepository
+from app.modules.calendar_integrations.yandex import (
+    YandexCalendarClient,
+    YandexCalendarSummary,
+    YandexCredentials,
+)
+from app.modules.calendar_integrations.yandex_service import YandexCalendarService
 from app.modules.users.dependencies import get_clock
 
 router = APIRouter(
@@ -78,6 +84,22 @@ def get_google_service(
 ServiceDep = Annotated[GoogleCalendarService, Depends(get_google_service)]
 
 
+def get_yandex_service(
+    repository: RepositoryDep,
+    settings: SettingsDep,
+    http: Annotated[httpx.AsyncClient, Depends(get_oauth_http_client)],
+    clock: Annotated[Clock, Depends(get_clock)],
+) -> YandexCalendarService:
+    if settings.calendar_credentials_key is None:
+        raise AppError(
+            503, "CALENDAR_INTEGRATION_UNAVAILABLE", "Подключение Яндекс Календаря не настроено."
+        )
+    return YandexCalendarService(repository, YandexCalendarClient(http), clock)
+
+
+YandexServiceDep = Annotated[YandexCalendarService, Depends(get_yandex_service)]
+
+
 async def limit_google_oauth(
     request: Request, limiter: Annotated[AuthRateLimiter, Depends(get_auth_limiter)]
 ) -> None:
@@ -93,11 +115,13 @@ def _cipher(settings: Settings) -> CalendarCredentialCipher:
     return CalendarCredentialCipher(key)
 
 
-def _status(connection: CalendarConnection | None) -> CalendarConnectionStatus:
+def _status(
+    provider: CalendarProvider, connection: CalendarConnection | None
+) -> CalendarConnectionStatus:
     if connection is None:
-        return CalendarConnectionStatus(provider="google", status="disconnected")
+        return CalendarConnectionStatus(provider=provider, status="disconnected")
     return CalendarConnectionStatus(
-        provider="google", status="needs_reconnect" if connection.needs_reconnect else "connected"
+        provider=provider, status="needs_reconnect" if connection.needs_reconnect else "connected"
     )
 
 
@@ -105,10 +129,18 @@ def _status(connection: CalendarConnection | None) -> CalendarConnectionStatus:
 async def connections(
     context: CurrentContext, settings: SettingsDep, repository: RepositoryDep
 ) -> list[CalendarConnectionStatus]:
-    if not google_calendar_configured(settings):
-        return [CalendarConnectionStatus(provider="google", status="not_configured")]
     async with repository.session.begin():
-        return [_status(await repository.connection(context.user.id, "google"))]
+        saved = {item.provider: item for item in await repository.connections(context.user.id)}
+    configured: dict[CalendarProvider, bool] = {
+        "google": google_calendar_configured(settings),
+        "yandex": settings.calendar_credentials_key is not None,
+    }
+    return [
+        _status(provider, saved.get(provider))
+        if is_configured
+        else CalendarConnectionStatus(provider=provider, status="not_configured")
+        for provider, is_configured in configured.items()
+    ]
 
 
 @router.post(
@@ -209,7 +241,7 @@ async def complete_google(
         secure=settings.secure_refresh_cookie,
         samesite="lax",
     )
-    return _status(connection)
+    return _status("google", connection)
 
 
 @router.get("/google/calendars", summary="Список доступных календарей Google")
@@ -228,4 +260,38 @@ async def google_calendars(
 async def disconnect_google(context: CurrentContext, repository: RepositoryDep) -> Response:
     async with repository.session.begin():
         await repository.delete_connection(context.user.id, "google")
+    return Response(status_code=204)
+
+
+@router.post(
+    "/yandex/connect",
+    dependencies=[Depends(require_trusted_origin)],
+    summary="Подключить Яндекс Календарь по паролю приложения",
+)
+async def connect_yandex(
+    body: YandexCredentials,
+    context: CurrentContext,
+    service: YandexServiceDep,
+    limiter: Annotated[AuthRateLimiter, Depends(get_auth_limiter)],
+) -> CalendarConnectionStatus:
+    await limiter.enforce("calendar-yandex-connect", str(context.user.id), 10, 60)
+    return _status("yandex", await service.connect(context, body))
+
+
+@router.get("/yandex/calendars", summary="Список доступных календарей Яндекса")
+async def yandex_calendars(
+    context: CurrentContext, service: YandexServiceDep
+) -> list[YandexCalendarSummary]:
+    return await service.calendars(context.user.id)
+
+
+@router.delete(
+    "/yandex",
+    dependencies=[Depends(require_trusted_origin)],
+    status_code=204,
+    summary="Удалить локальное подключение Яндекс Календаря",
+)
+async def disconnect_yandex(context: CurrentContext, repository: RepositoryDep) -> Response:
+    async with repository.session.begin():
+        await repository.delete_connection(context.user.id, "yandex")
     return Response(status_code=204)
