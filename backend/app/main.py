@@ -14,6 +14,7 @@ from app.modules.auth.oauth_router import router as oauth_router
 from app.modules.auth.router import router as auth_router
 from app.modules.biorhythm.cache import BiorhythmCache
 from app.modules.biorhythm.router import router as biorhythm_router
+from app.modules.calendar_integrations.router import router as calendar_integrations_router
 from app.modules.meta.router import router as meta_router
 from app.modules.schedule.planning_router import router as schedule_planning_router
 from app.modules.schedule.read_router import router as schedule_read_router
@@ -68,6 +69,7 @@ def create_app() -> FastAPI:
     app.include_router(profile_router, prefix=settings.api_prefix)
     app.include_router(onboarding_router, prefix=settings.api_prefix)
     app.include_router(biorhythm_router, prefix=settings.api_prefix)
+    app.include_router(calendar_integrations_router, prefix=settings.api_prefix)
     app.include_router(tasks_router, prefix=settings.api_prefix)
     app.include_router(schedule_read_router, prefix=settings.api_prefix)
     app.include_router(schedule_planning_router, prefix=settings.api_prefix)

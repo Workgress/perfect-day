@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     google_oauth_client_id: str = ""
     google_oauth_client_secret: SecretStr = SecretStr("")
     google_oauth_redirect_uri: AnyHttpUrl | None = None
+    google_calendar_oauth_client_id: str = ""
+    google_calendar_oauth_client_secret: SecretStr = SecretStr("")
+    google_calendar_oauth_redirect_uri: AnyHttpUrl | None = None
     yandex_oauth_client_id: str = ""
     yandex_oauth_client_secret: SecretStr = SecretStr("")
     yandex_oauth_redirect_uri: AnyHttpUrl | None = None
@@ -54,14 +57,19 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_ssl_tls: bool = False
 
-    @field_validator("google_oauth_redirect_uri", "yandex_oauth_redirect_uri", mode="before")
+    @field_validator(
+        "google_oauth_redirect_uri",
+        "yandex_oauth_redirect_uri",
+        "google_calendar_oauth_redirect_uri",
+        mode="before",
+    )
     @classmethod
     def empty_oauth_uri(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def validate_oauth_clients(self) -> "Settings":
-        for provider in ("google", "yandex"):
+        for provider in ("google", "yandex", "google_calendar"):
             client_id = getattr(self, f"{provider}_oauth_client_id")
             secret = getattr(self, f"{provider}_oauth_client_secret").get_secret_value()
             uri = getattr(self, f"{provider}_oauth_redirect_uri")

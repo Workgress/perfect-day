@@ -1226,4 +1226,23 @@ Compose-конфигурация проверена; Docker-образ с produc
 - Для шифрования используется отдельный `CALENDAR_CREDENTIALS_KEY`, сгенерированный через `Fernet.generate_key()`. Пустое значение сохраняет возможность запустить приложение и применить миграции. Сохранение и чтение учётных данных календаря требуют настроенного ключа. Зашифрованные данные привязаны к владельцу, провайдеру и внешнему аккаунту. [Документация Fernet](https://cryptography.io/en/stable/fernet/)
 - Уникальный ключ события состоит из подключения, календаря, идентификатора события у провайдера и идентификатора экземпляра повторения. Для одиночного события идентификатор экземпляра равен `null`. Повторная запись по тому же ключу обновляет изменившиеся поля с сохранением локального ID. События с временем хранятся в UTC. Для событий на весь день хранятся календарные даты с исключающей верхней границей. Признак `is_busy` определяет, занимает ли событие время.
 
-На этом этапе доступен внутренний слой хранения. Подключение Google и Яндекса, получение списков календарей и запуск импорта добавляются следующими шагами.
+### 16.1. Подключение Google Calendar
+
+В Google Cloud нужно включить Calendar API, настроить экран согласия и зарегистрировать callback `https://<api-host>/api/v1/calendar-integrations/google/oauth/callback` для OAuth-клиента. Бэкенд читает настройки `GOOGLE_CALENDAR_OAUTH_CLIENT_ID`, `GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET`, `GOOGLE_CALENDAR_OAUTH_REDIRECT_URI` и использует ключ `CALENDAR_CREDENTIALS_KEY`. Для боевых окружений callback требует HTTPS. Параметры существующего входа Google остаются в `GOOGLE_OAUTH_*`. [Настройка OAuth Google](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+Подключение запрашивает `openid` для идентификатора аккаунта и права `calendar.calendarlist.readonly` и `calendar.events.readonly` для чтения. Пользователь выбирает аккаунт и явно подтверждает доступ. Бэкенд хранит токены зашифрованными и использует refresh token для продления доступа. [Права Google Calendar](https://developers.google.com/workspace/calendar/api/auth)
+
+| Метод и путь относительно `/api/v1` | Результат |
+| --- | --- |
+| GET `/calendar-integrations` | Массив объектов `{provider, status}`. Для Google возможны `not_configured`, `disconnected`, `connected`, `needs_reconnect` |
+| POST `/calendar-integrations/google/oauth/start` | Без тела. Возвращает `{authorization_url}` и ставит временную cookie `calendar_oauth_google`. Клиент открывает возвращённый URL |
+| GET `/calendar-integrations/google/oauth/callback` | Принимает `state` и код или ошибку Google. По успеху возвращает `303` на `/settings#calendar_google_code=<код>`. Код фрагмента — одноразовое подтверждение на 90 секунд |
+| POST `/calendar-integrations/google/oauth/complete` | Принимает `{"code":"<код из фрагмента>"}` и завершает подключение в исходной сессии. Ответ `{provider:"google",status:"connected"}` |
+| GET `/calendar-integrations/google/calendars` | Массив доступных для чтения календарей `{id, name, timezone, is_primary}`. Сервер получает все страницы списка |
+| DELETE `/calendar-integrations/google` | Пустой `204`. Удаляет локальное подключение и связанные импортированные события |
+
+Кроме callback, все маршруты требуют действующий Bearer. Для POST и DELETE нужен доверенный Origin или Referer. В start и complete передаётся `credentials: include`. После возврата клиент считывает код из фрагмента, удаляет его из адресной строки и вызывает complete с Bearer той же сессии. Callback проверяет одноразовый `state` и привязку к браузеру. При завершении сервер использует PKCE и проверяет подпись и claims ID token, включая `nonce` и `aud`. Ответы имеют `Cache-Control: no-store` и `Referrer-Policy: no-referrer`.
+
+Отказ в согласии даёт `400 CALENDAR_OAUTH_ACCESS_DENIED`. Просроченный, повторный или чужой код подключения даёт `400 CALENDAR_OAUTH_OPERATION_INVALID`. Без обоих прав чтения сервер отвечает `403 CALENDAR_SCOPE_REQUIRED`. При отзыве доступа API возвращает `409 CALENDAR_RECONNECT_REQUIRED`, а состояние подключения меняется на `needs_reconnect`. Временные сбои Google возвращают `503 CALENDAR_PROVIDER_UNAVAILABLE`.
+
+Серверный адаптер читает события выбранного Google Календаря за период до 42 дней, получает все страницы и разворачивает серии в отдельные экземпляры. В результате сохраняются исходные идентификаторы экземпляров, даты событий на весь день и признак занятости. Отменённые события пропускаются. Чтение событий доступно внутреннему сервису для последующего импорта. Запись событий, подключение Яндекса и интерфейс клиента относятся к следующим шагам. [Список календарей](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list) · [Чтение событий](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)

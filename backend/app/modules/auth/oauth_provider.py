@@ -16,6 +16,8 @@ from app.core.errors import AppError
 from app.modules.auth.oauth_errors import oauth_error, provider_response_error, provider_unavailable
 
 type OAuthProvider = Literal["google", "yandex"]
+GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 
 class OAuthIdentity(BaseModel):
@@ -48,11 +50,9 @@ class OAuthClient:
             raise AppError(503, "OAUTH_NOT_CONFIGURED", "Вход через провайдера не настроен")
         return cls(provider, client_id, secret, str(uri))
 
-    def authorization_url(
-        self, state: str, verifier: str, nonce: str, *, linking: bool = False
-    ) -> str:
+    def authorization_code_parameters(self, state: str, verifier: str) -> dict[str, str]:
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-        params = {
+        return {
             "response_type": "code",
             "client_id": self.client_id,
             "redirect_uri": self.redirect_uri,
@@ -60,8 +60,13 @@ class OAuthClient:
             "code_challenge": challenge.rstrip(b"=").decode(),
             "code_challenge_method": "S256",
         }
+
+    def authorization_url(
+        self, state: str, verifier: str, nonce: str, *, linking: bool = False
+    ) -> str:
+        params = self.authorization_code_parameters(state, verifier)
         if self.provider == "google":
-            endpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+            endpoint = GOOGLE_AUTHORIZE_URL
             params.update(scope="openid email", nonce=nonce)
             if linking:
                 params["prompt"] = "select_account consent"
@@ -76,9 +81,7 @@ class OAuthClient:
         self, code: str, verifier: str, nonce: str, client: httpx.AsyncClient
     ) -> OAuthIdentity:
         endpoint = (
-            "https://oauth2.googleapis.com/token"
-            if self.provider == "google"
-            else "https://oauth.yandex.ru/token"
+            GOOGLE_TOKEN_URL if self.provider == "google" else "https://oauth.yandex.ru/token"
         )
         try:
             token = await self._json(
@@ -96,7 +99,7 @@ class OAuthClient:
                 },
             )
             if self.provider == "google":
-                return await self._google_identity(token, nonce, client)
+                return await self.google_identity(token, nonce, client)
             access = token.get("access_token")
             if not isinstance(access, str) or not access or "\r" in access or "\n" in access:
                 raise oauth_error()
@@ -145,7 +148,7 @@ class OAuthClient:
             raise oauth_error()
         return body
 
-    async def _google_identity(
+    async def google_identity(
         self, token: dict[str, Any], nonce: str, client: httpx.AsyncClient
     ) -> OAuthIdentity:
         encoded = token.get("id_token")
