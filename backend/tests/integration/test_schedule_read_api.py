@@ -339,7 +339,14 @@ async def test_crud_updates_are_visible_through_public_schedule_get(schedule_api
     assert changed["metrics"]["planned_min"] == 45
 
     moved = await api.request(
-        "PATCH", path, {"version": task["version"], "planned_date": TARGET.isoformat()}
+        "POST",
+        f"{path}/move",
+        {
+            "version": task["version"],
+            "planned_date": TARGET.isoformat(),
+            "start_at": f"{TARGET}T10:00:00+05:00",
+            "schedule_versions": {str(DAY): changed["version"], str(TARGET): 0},
+        },
     )
     assert moved.status_code == 200, moved.text
     task = moved.json()

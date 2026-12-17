@@ -1,7 +1,7 @@
 import pytest
 
 from app.core.errors import AppError
-from app.modules.schedule.creation import plan_task_creation
+from app.modules.schedule.local_plan import plan_local_day
 from tests.unit.test_planner_replan import at, context, find_task, slot, task
 
 
@@ -10,7 +10,7 @@ def test_selected_creation_preserves_resident_task_at_its_saved_time() -> None:
     new = task(1)
     old_slot = slot(resident, 15)
 
-    plan = plan_task_creation(context(resident, new), new, (old_slot,), at(14, 3))
+    plan = plan_local_day(context(resident, new), (old_slot,), task=new, start_at=at(14, 3))
 
     created = find_task(plan.slots, new.ref)
     assert created.interval.start == at(14, 3) and created.interval.end == at(14, 33)
@@ -34,14 +34,14 @@ def test_selected_creation_rejects_an_invalid_interval(start, error, reason) -> 
     resident = task(status="scheduled")
     new = task(1, deadline=at(16))
     with pytest.raises(AppError) as caught:
-        plan_task_creation(context(resident, new), new, (slot(resident, 15),), start)
+        plan_local_day(context(resident, new), (slot(resident, 15),), task=new, start_at=start)
     assert caught.value.body.code == error
     assert caught.value.body.details["reason_code"] == reason
 
 
 def test_automatic_creation_does_not_schedule_older_pending_tasks() -> None:
     older, new = task(), task(1)
-    plan = plan_task_creation(context(older, new), new, (), None)
+    plan = plan_local_day(context(older, new), (), task=new)
 
     assert {item.task for item in plan.slots if item.task} == {new.ref}
     assert [item.task for item in plan.unscheduled] == [older.ref]
@@ -52,7 +52,7 @@ def test_automatic_creation_with_no_fit_leaves_new_task_pending() -> None:
     resident = task(duration=60, status="scheduled")
     new = task(1, deadline=at(11))
     resident_slot = slot(resident, 10)
-    plan = plan_task_creation(context(resident, new), new, (resident_slot,), None)
+    plan = plan_local_day(context(resident, new), (resident_slot,), task=new)
 
     assert not plan.status_changes and not plan.moves
     assert find_task(plan.slots, resident.ref).interval == resident_slot.interval

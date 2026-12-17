@@ -11,9 +11,13 @@ from app.modules.planner.constraints import ConstraintError
 from app.modules.planner.contracts import Interval, PlanContext
 from app.modules.planner.time_grid import PlannerTimeError, make_time_grid
 from app.modules.schedule.adapters import profile_snapshot, saved_slots, task_snapshot
-from app.modules.schedule.placement import placement_error, selected_placement_refusals
+from app.modules.schedule.placement import (
+    placement_error,
+    require_movable_interval,
+    selected_placement_refusals,
+)
 from app.modules.schedule.service import ScheduleService
-from app.modules.tasks.events import TaskChanged, TaskChangedHandler, task_changed
+from app.modules.tasks.events import TaskChanged, TaskChangedHandler, TaskScheduleEdit, task_changed
 from app.modules.tasks.models import Task, TaskStatus
 from app.modules.tasks.placement_schemas import (
     TaskDateLockRequest,
@@ -47,14 +51,47 @@ class TaskPlacementService:
         self.on_changed = on_changed
 
     async def pin(self, user_id: UUID, task_id: UUID, body: TaskPinRequest) -> TaskResponse:
-        return await self._place(user_id, task_id, body)
+        async with (
+            self.session.begin(),
+            self.scheduler.task_mutation(
+                user_id, task_id, body.version, body.schedule_versions
+            ) as task,
+        ):
+            if task.status in {TaskStatus.DONE, TaskStatus.SKIPPED}:
+                raise TaskStatusConflictError()
+            slot = await self.scheduler.task_slot(task)
+            if slot is None:
+                raise AppError(
+                    409,
+                    "TASK_PIN_NOT_ALLOWED",
+                    "Сначала разместите задачу в расписании.",
+                    {"reason_code": "PLACEMENT_REQUIRED"},
+                )
+            if task.planned_date != body.planned_date or slot.start_at != body.start_at:
+                raise AppError(
+                    409,
+                    "TASK_PIN_NOT_ALLOWED",
+                    "Закрепить можно только текущее время задачи. Обновите расписание.",
+                    {"reason_code": "PLACEMENT_MISMATCH"},
+                )
+            if task.is_pinned:
+                return TaskResponse.model_validate(task)
+            now = to_utc(self.clock.now())
+            require_movable_interval(Interval(slot.start_at, slot.end_at), task.actual_start, now)
+            task.is_pinned = True
+            task.pinned_start = slot.start_at
+            result, event = await self._save_change(
+                user_id,
+                task,
+                frozenset({"is_pinned", "pinned_start"}),
+                task.planned_date,
+                now,
+                schedule_edit="pin",
+            )
+        await self.on_changed(event)
+        return result
 
     async def move(self, user_id: UUID, task_id: UUID, body: TaskMoveRequest) -> TaskResponse:
-        return await self._place(user_id, task_id, body)
-
-    async def _place(
-        self, user_id: UUID, task_id: UUID, body: TaskPlacementRequest
-    ) -> TaskResponse:
         async with (
             self.session.begin(),
             self.scheduler.task_mutation(
@@ -68,29 +105,29 @@ class TaskPlacementService:
             if task.status in {TaskStatus.DONE, TaskStatus.SKIPPED}:
                 raise TaskStatusConflictError()
             now = to_utc(self.clock.now())
-            try:
-                interval = Interval(
-                    body.start_at, body.start_at + timedelta(minutes=task.duration_min)
-                )
-            except OverflowError as exc:
-                raise _move_error(
-                    "OUTSIDE_SELECTED_DATE", "Интервал выходит за выбранную дату"
-                ) from exc
-            if await self._validate(user_id, task, body, interval, now):
+            slot = await self.scheduler.task_slot(task)
+            if (
+                slot is not None
+                and task.planned_date == body.planned_date
+                and (slot.start_at == body.start_at)
+            ):
                 return TaskResponse.model_validate(task)
+            previous = Interval(slot.start_at, slot.end_at) if slot is not None else None
+            require_movable_interval(previous, task.actual_start, now)
             old_date = task.planned_date
             values = {
                 "planned_date": body.planned_date,
-                "is_pinned": True,
-                "pinned_start": body.start_at,
+                "pinned_start": body.start_at if task.is_pinned else None,
+                "status": TaskStatus.SCHEDULED,
             }
             changed = frozenset(
                 name for name, value in values.items() if getattr(task, name) != value
+            ) | {"start_at"}
+            for name, value in values.items():
+                setattr(task, name, value)
+            result, event = await self._save_change(
+                user_id, task, changed, old_date, now, schedule_edit="move", start_at=body.start_at
             )
-            task.planned_date = body.planned_date
-            task.is_pinned = True
-            task.pinned_start = body.start_at
-            result, event = await self._save_change(user_id, task, changed, old_date, now)
         await self.on_changed(event)
         return result
 
@@ -111,7 +148,12 @@ class TaskPlacementService:
             task.is_pinned = False
             task.pinned_start = None
             result, event = await self._save_change(
-                user_id, task, changed, task.planned_date, to_utc(self.clock.now())
+                user_id,
+                task,
+                changed,
+                task.planned_date,
+                to_utc(self.clock.now()),
+                schedule_edit="pin",
             )
         await self.on_changed(event)
         return result
@@ -197,6 +239,8 @@ class TaskPlacementService:
         now: datetime,
         *,
         started_interval: Interval | None = None,
+        schedule_edit: TaskScheduleEdit | None = None,
+        start_at: datetime | None = None,
     ) -> tuple[TaskResponse, TaskChanged]:
         task.version += 1
         task.updated_at = now
@@ -206,12 +250,14 @@ class TaskPlacementService:
             user_id, task.id, "updated", changed, old_date, task.planned_date, task.version, now
         )
         try:
-            if started_interval is None:
-                await self.scheduler.task_changed(event)
-            else:
-                await self.scheduler.task_changed(event, started_interval=started_interval)
+            await self.scheduler.task_changed(
+                event,
+                started_interval=started_interval,
+                schedule_edit=schedule_edit,
+                start_at=start_at,
+            )
         except AppError as exc:
-            if exc.body.code == "CONFLICT":
+            if exc.body.code in {"CONFLICT", "TASK_PLACEMENT_NOT_ALLOWED"}:
                 raise _move_error(
                     str(exc.body.details.get("reason_code", "SCHEDULE_CONSTRAINT")),
                     exc.body.message,

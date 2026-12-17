@@ -1,4 +1,4 @@
-"""Fit one new task around the saved day without reconsidering existing placements."""
+"""Update a saved day while keeping the intervals of its other tasks."""
 
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -20,7 +20,7 @@ from app.modules.planner.contracts import (
     UnscheduledTask,
 )
 from app.modules.planner.energy import score_interval
-from app.modules.planner.explanations import explain_slots, explain_unscheduled
+from app.modules.planner.explanations import TEMPLATES, explain_slots, explain_unscheduled
 from app.modules.planner.policy import day_policy, prepare_policy_day
 from app.modules.planner.recommendations import day_recommendations
 from app.modules.planner.replan import preserve_reservations, with_profile_lunch
@@ -28,12 +28,32 @@ from app.modules.planner.time_grid import candidate_intervals, make_time_grid
 from app.modules.schedule.placement import PlacementRejection, placement_error, placement_refusals
 
 
-def plan_task_creation(
+def with_pin_state(slot: PlanSlot, is_pinned: bool) -> PlanSlot:
+    codes = tuple(code for code in slot.reason_codes if code != "PINNED_BY_USER")
+    preservation = slot.preservation
+    explanation = slot.explanation
+    if is_pinned:
+        codes = (*codes, "PINNED_BY_USER")
+        preservation = "pinned" if preservation is None else preservation
+    elif preservation == "pinned":
+        preservation = None
+    if not is_pinned and explanation:
+        explanation = explanation.replace(TEMPLATES["PINNED_BY_USER"], "").strip() or None
+    return replace(
+        slot,
+        is_pinned=is_pinned,
+        preservation=preservation,
+        reason_codes=codes,
+        explanation=explanation,
+    )
+
+
+def plan_local_day(
     context: PlanContext,
-    task: PlanTask,
     previous: tuple[PlanSlot, ...],
-    start_at: datetime | None,
     *,
+    task: PlanTask | None = None,
+    start_at: datetime | None = None,
     previous_unscheduled: tuple[UnscheduledTask, ...] = (),
 ) -> PlanResult:
     preserved = preserve_reservations(context, previous)
@@ -58,6 +78,7 @@ def plan_task_creation(
     context = replace(context, fixed_slots=fixed, include_profile_lunch=False)
     selected = None
     if start_at is not None:
+        assert task is not None
         bounds = grid.day_bounds
         duration = timedelta(minutes=task.duration_min)
         if not bounds.start <= start_at < bounds.end or duration > bounds.end - start_at:
@@ -81,11 +102,18 @@ def plan_task_creation(
     if any(slot.task is not None for slot in new_systems):
         raise ConstraintError("FIXED_SLOT_REQUIRED", "Закреплённая задача отсутствует в плане")
     check = placement_checker(prepared, placed_slots=placed)
-    candidates = (selected,) if selected else candidate_intervals(prepared.grid, task.duration_min)
+    candidates = (
+        (selected,)
+        if selected is not None
+        else ()
+        if task is None
+        else candidate_intervals(prepared.grid, task.duration_min)
+    )
     best: PlanSlot | None = None
     breaks: tuple[PlanSlot, ...] = ()
     failures: set[str] = set()
     for candidate in candidates:
+        assert task is not None
         evaluation = check(task, candidate)
         codes = evaluation.reasons or (("CRITICAL_REST_UNAVAILABLE",) if shortfall else ())
         if codes:
@@ -131,7 +159,7 @@ def plan_task_creation(
             continue
         if item.ref in past_unscheduled:
             unscheduled.append(past_unscheduled[item.ref])
-        elif item.ref == task.ref:
+        elif task is not None and item.ref == task.ref:
             reasons = ("NO_FEASIBLE_INTERVAL", *sorted(failures), "DATE_CHANGE_FORBIDDEN")
             unscheduled.extend(explain_unscheduled(context, (UnscheduledTask(task.ref, reasons),)))
         else:
@@ -151,6 +179,10 @@ def plan_task_creation(
             required_breaks=breaks,
             critical_level=policy.critical.level,
         ),
-        status_changes=(TaskStatusChange(task.ref, "pending", "scheduled"),) if best else (),
+        status_changes=(
+            (TaskStatusChange(task.ref, "pending", "scheduled"),)
+            if best is not None and task is not None and task.status == "pending"
+            else ()
+        ),
     )
     return replace(result, warnings=day_recommendations(context, result, policy, shortfall))

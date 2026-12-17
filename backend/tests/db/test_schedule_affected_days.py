@@ -137,7 +137,17 @@ async def test_changes_that_invalidate_history_or_pins_are_rolled_back(
     values = {field: 45 if field == "duration_min" else DAY + timedelta(days=1)}
     with pytest.raises(AppError) as error:
         await tasks.patch(user.id, task_id, TaskPatch(version=1, **values))
-    assert error.value.body.code in {"CONFLICT", "TASK_PINNED"}
+    if field == "duration_min":
+        assert error.value.body.code == ("TASK_PINNED" if hour == 14 else "CONFLICT")
+    elif hour == 14:
+        assert error.value.body.code == "TASK_PINNED"
+    elif hour in {9, 16}:
+        assert error.value.body.code == "TASK_STATUS_CONFLICT"
+    else:
+        assert error.value.body.code == "TASK_MOVE_NOT_ALLOWED"
+        assert error.value.body.details["reason_code"] == (
+            "TASK_ALREADY_RESERVED" if hour == 8 else "TASK_STARTED"
+        )
     unchanged = await tasks.get(user_id, task_id)
     assert unchanged.version == 1 and unchanged.duration_min == 30 and unchanged.planned_date == DAY
     assert (await placements(session, user_id))[task_id] == (start, start + timedelta(minutes=30))
@@ -212,9 +222,12 @@ async def test_next_local_day_can_start_before_current_utc_date_ends(session: As
     )
 
 
-@pytest.mark.parametrize("hour", [8, 10, 16])
+@pytest.mark.parametrize(
+    ("hour", "status"),
+    [(8, TaskStatus.SCHEDULED), (10, TaskStatus.SCHEDULED), (16, TaskStatus.DONE)],
+)
 async def test_deletion_keeps_past_started_and_completed_placements(
-    session: AsyncSession, hour: int
+    session: AsyncSession, hour: int, status: TaskStatus
 ) -> None:
     user, tasks = await scenario(session, "UTC")
     user_id = user.id
@@ -227,13 +240,19 @@ async def test_deletion_keeps_past_started_and_completed_placements(
             type="routine",
             duration_min=30,
             planned_date=DAY,
-            status=TaskStatus.DONE if hour == 16 else TaskStatus.SCHEDULED,
-            completed_at=tasks.clock.now() if hour == 16 else None,
+            status=status,
+            completed_at=tasks.clock.now() if status == TaskStatus.DONE else None,
         )
         task_id = row.id
         plan = await make_schedule(session, user, date=DAY)
         await make_slot(session, plan, row, start_at=start, end_at=end)
-    await tasks.delete(user_id, task_id, 1)
+    if status == TaskStatus.DONE:
+        with pytest.raises(AppError) as rejected:
+            await tasks.delete(user_id, task_id, 1)
+        assert rejected.value.status_code == 409
+        assert rejected.value.body.code == "TASK_COMPLETED_DELETE_FORBIDDEN"
+    else:
+        await tasks.delete(user_id, task_id, 1)
     assert (await placements(session, user_id))[task_id] == (start, end)
 
 

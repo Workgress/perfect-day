@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from app.core.errors import AppError
 from app.core.time import parse_timezone
@@ -31,6 +31,18 @@ class PlacementRejection:
     code: str
     message: str
     conflict: PlanSlot | None = None
+
+
+def require_movable_interval(
+    interval: Interval | None, actual_start: datetime | None, now: datetime
+) -> None:
+    if actual_start is not None or (interval is not None and interval.start <= now < interval.end):
+        reason = "TASK_STARTED"
+    elif interval is not None and interval.end <= now:
+        reason = "TASK_ALREADY_RESERVED"
+    else:
+        return
+    raise placement_error(PlacementRejection(reason, MESSAGES[reason]), "TASK_MOVE_NOT_ALLOWED")
 
 
 def selected_placement_refusals(

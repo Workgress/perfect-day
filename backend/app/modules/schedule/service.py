@@ -48,14 +48,15 @@ from app.modules.schedule.adapters import (
     task_snapshot,
     with_started_interval,
 )
-from app.modules.schedule.creation import plan_task_creation
+from app.modules.schedule.local_plan import plan_local_day, with_pin_state
 from app.modules.schedule.models import (
     OnboardingCompletion,
     Schedule,
+    ScheduleSlot,
     ScheduleTrigger,
     TaskReplanReceipt,
 )
-from app.modules.schedule.placement import check_selected_placement
+from app.modules.schedule.placement import check_selected_placement, require_movable_interval
 from app.modules.schedule.planning_schemas import (
     PlacementCheckRequest,
     PlacementCheckResponse,
@@ -66,7 +67,7 @@ from app.modules.schedule.repository import ScheduleRepository
 from app.modules.schedule.schemas import OnboardingRequest, PlanPreview, PreviewSlot
 from app.modules.schedule.task_policy import task_replan_scope
 from app.modules.tasks.errors import TaskNotFoundError
-from app.modules.tasks.events import TaskChanged
+from app.modules.tasks.events import TaskChanged, TaskScheduleEdit
 from app.modules.tasks.models import Task, TaskStatus
 from app.modules.tasks.repository import TaskRepository
 from app.modules.tasks.versioning import check_task_version
@@ -605,10 +606,48 @@ class ScheduleService:
             await self.session.flush()
             return ReplanResult(plan, tuple(changes))
 
-    async def _place_created_task(
-        self, event: TaskChanged, profile: PlanProfile, day: date, start_at: datetime | None
+    async def task_slot(self, task: Task) -> ScheduleSlot | None:
+        active = (await self.repository.active(task.user_id, (task.planned_date,))).get(
+            task.planned_date
+        )
+        slots = [slot for slot in (active.slots if active else ()) if slot.task_id == task.id]
+        if not slots and not task.is_pinned:
+            return None
+        if len(slots) != 1 or (
+            slots[0].is_pinned != task.is_pinned
+            or (task.is_pinned and slots[0].start_at != task.pinned_start)
+            or slots[0].end_at - slots[0].start_at != timedelta(minutes=task.duration_min)
+        ):
+            raise _error("SCHEDULE_RESULT_INCOMPLETE", "Сохранённый интервал задачи неполон")
+        return slots[0]
+
+    async def _write_local_day(
+        self,
+        event: TaskChanged,
+        profile: PlanProfile,
+        day: date,
+        trigger: ScheduleTrigger,
+        *,
+        start_at: datetime | None,
+        schedule_edit: TaskScheduleEdit | None = None,
     ) -> int:
         active = (await self.repository.active(event.user_id, (day,))).get(day)
+        edited = await self.session.get(Task, event.task_id)
+        assert edited is not None
+        source_only = day != event.new_planned_date
+        if schedule_edit == "date" and source_only:
+            old = next(
+                (
+                    slot
+                    for slot in (active.slots if active else ())
+                    if slot.task_id == event.task_id
+                ),
+                None,
+            )
+            previous_interval = Interval(old.start_at, old.end_at) if old is not None else None
+            require_movable_interval(previous_interval, edited.actual_start, event.occurred_at)
+        if active is None and (source_only or schedule_edit == "pin"):
+            return event.version
         # Older plans can have slots without a stored summary.
         saved = (
             await self.repository.result(event.user_id, active.id)
@@ -625,30 +664,69 @@ class ScheduleService:
         }
         rows = await self.repository.tasks(event.user_id, (day,), history)
         by_id = {row.id: row for row in rows}
-        if not history <= by_id.keys() or any(row.planned_date != day for row in rows):
+        if not history <= by_id.keys() or any(
+            row.planned_date != day and (row.id != event.task_id or not source_only) for row in rows
+        ):
             raise _error("SCHEDULE_RESULT_INCOMPLETE", "Для сохранения плана не хватает данных")
-        snapshots = {row.id: task_snapshot(row) for row in rows}
+        previous = saved.slots if saved else saved_slots(active, by_id)
+        ref = TaskRef(task_id=event.task_id)
+        if schedule_edit == "pin":
+            if not any(slot.task == ref for slot in previous):
+                return event.version
+            previous = tuple(
+                with_pin_state(slot, edited.is_pinned) if slot.task == ref else slot
+                for slot in previous
+            )
+            if saved is not None and active is not None:
+                updated = await self._save_plan(
+                    event.user_id, replace(saved, slots=previous, status_changes=()), trigger
+                )
+                updated.summary = {
+                    **updated.summary,
+                    "future_schedule_ids": active.summary.get("future_schedule_ids", []),
+                }
+                return event.version
+        elif schedule_edit is not None:
+            previous = tuple(slot for slot in previous if slot.task != ref)
+
+        snapshots = {row.id: task_snapshot(row) for row in rows if row.planned_date == day}
+        selected = None
+        if not source_only and (event.operation == "created" or schedule_edit == "move"):
+            selected = replace(snapshots[event.task_id], is_pinned=False, pinned_start=None)
+            snapshots[event.task_id] = selected
         context = PlanContext(profile, day, event.occurred_at, tuple(snapshots.values()), "replan")
         try:
-            plan = plan_task_creation(
+            plan = plan_local_day(
                 context,
-                snapshots[event.task_id],
-                saved.slots if saved else saved_slots(active, by_id),
-                start_at,
+                previous,
+                task=selected,
+                start_at=start_at if selected is not None else None,
                 previous_unscheduled=saved.unscheduled if saved else (),
             )
+            if selected is not None and edited.is_pinned:
+                plan = replace(
+                    plan,
+                    slots=tuple(
+                        with_pin_state(slot, True) if slot.task == ref else slot
+                        for slot in plan.slots
+                    ),
+                )
+        except AppError:
+            raise
         except ConstraintError as exc:
             raise AppError(409, "CONFLICT", str(exc), {"reason_code": exc.code}) from exc
         except PlannerTimeError as exc:
             raise ProfileValidationError(
                 "planned_date", exc.code, "Проверьте рабочее время"
             ) from exc
-        await self._save_plan(event.user_id, quantized_plan(plan), ScheduleTrigger.TASK_CREATED)
-        created = by_id[event.task_id]
+        except Exception as exc:
+            logger.exception("Local schedule calculation failed")
+            raise AppError(503, "PLANNER_UNAVAILABLE", "Планировщик временно недоступен") from exc
+        await self._save_plan(event.user_id, quantized_plan(plan), trigger)
         if plan.status_changes:
-            created.status = TaskStatus.SCHEDULED
-            created.version += 1
-        return created.version
+            edited.status = TaskStatus.SCHEDULED
+            edited.version += 1
+        return edited.version
 
     async def task_changed(
         self,
@@ -657,6 +735,7 @@ class ScheduleService:
         started_interval: Interval | None = None,
         start_at: datetime | None = None,
         schedule_version: int | None = None,
+        schedule_edit: TaskScheduleEdit | None = None,
     ) -> None:
         scope = task_replan_scope(event)
         if scope is None:
@@ -680,11 +759,23 @@ class ScheduleService:
                     day = scope.days[0]
                     if schedule_version is not None:
                         await self._check_schedule_versions(event.user_id, {day: schedule_version})
-                    version = await self._place_created_task(
-                        event, profile_snapshot(state), day, start_at
+                    version = await self._write_local_day(
+                        event, profile_snapshot(state), day, scope.trigger, start_at=start_at
                     )
                 elif start_at is not None:
                     raise _error("ONBOARDING_REQUIRED", "Завершите настройку профиля")
+            elif schedule_edit is not None:
+                if state is not None and state.onboarding_completed_at is not None:
+                    profile = profile_snapshot(state)
+                    for day in scope.days:
+                        version = await self._write_local_day(
+                            event,
+                            profile,
+                            day,
+                            scope.trigger,
+                            start_at=start_at,
+                            schedule_edit=schedule_edit,
+                        )
             elif state is not None and state.onboarding_completed_at is not None:
                 for day in scope.days:
                     if started_interval is None:

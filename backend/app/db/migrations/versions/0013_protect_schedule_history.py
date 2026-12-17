@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0013_protect_schedule_history"
-down_revision = "0012_merge_oauth_profile"
+revision: str = "0013_protect_schedule_history"
+down_revision: str = "0012_merge_oauth_profile"
 branch_labels = None
 depends_on = None
 

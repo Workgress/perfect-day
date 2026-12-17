@@ -38,9 +38,7 @@ async def send_token_message(email: str, token: str, *, password_reset: bool = F
     message = MessageSchema.model_validate(
         {
             "subject": (
-                "Сброс пароля — Sunwise"
-                if password_reset
-                else "Подтвердите email — Sunwise"
+                "Сброс пароля — Sunwise" if password_reset else "Подтвердите email — Sunwise"
             ),
             "recipients": [email],
             "subtype": "html",

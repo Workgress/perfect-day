@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.modules.tasks.models import Task, TaskPriority, TaskStatus, TaskType
 from app.modules.tasks.repository import TaskRepository
-from app.modules.tasks.schemas import TaskCreate, TaskListQuery
+from app.modules.tasks.schemas import TaskListQuery
 from app.modules.users.models import User
 from tests.db.factories import make_task, make_user
 
@@ -128,8 +128,13 @@ async def test_save_creates_and_updates_without_managing_status_or_version(
     session: AsyncSession,
 ) -> None:
     owner = await make_user(session)
-    body = TaskCreate(title="Отчёт", type=TaskType.INTELLECTUAL, duration_min=60, planned_date=DAY)
-    task = Task(user_id=owner.id, **body.model_dump())
+    task = Task(
+        user_id=owner.id,
+        title="Отчёт",
+        type=TaskType.INTELLECTUAL,
+        duration_min=60,
+        planned_date=DAY,
+    )
     repository = TaskRepository(session)
     await repository.save(task)
     assert task.id is not None and task.created_at is not None

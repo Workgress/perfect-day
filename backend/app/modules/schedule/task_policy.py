@@ -7,6 +7,7 @@ from app.modules.tasks.events import TaskChanged
 REPLAN_FIELDS = frozenset(
     {
         "planned_date",
+        "start_at",
         "duration_min",
         "type",
         "priority",

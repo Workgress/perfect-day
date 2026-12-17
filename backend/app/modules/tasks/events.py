@@ -4,6 +4,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 TaskOperation = Literal["created", "updated", "deleted", "completed", "skipped", "reopened"]
+TaskScheduleEdit = Literal["move", "date", "pin"]
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class TaskChangeCoordinator(Protocol):
         *,
         start_at: datetime | None = None,
         schedule_version: int | None = None,
+        schedule_edit: TaskScheduleEdit | None = None,
     ) -> None: ...
 
 

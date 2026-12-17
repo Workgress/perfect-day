@@ -196,6 +196,9 @@ class TaskService:
                 }
             if not changes:
                 return TaskResponse.model_validate(task)
+            date_changed = "planned_date" in changes
+            if date_changed and task.status in {TaskStatus.DONE, TaskStatus.SKIPPED}:
+                raise TaskStatusConflictError()
             old_date = task.planned_date
             for name, value in changes.items():
                 setattr(task, name, value)
@@ -214,7 +217,9 @@ class TaskService:
                 now,
             )
             if self.coordinator is not None:
-                await self.coordinator.task_changed(event)
+                await self.coordinator.task_changed(
+                    event, schedule_edit="date" if date_changed else None
+                )
                 await self.session.refresh(task)
             result = TaskResponse.model_validate(task)
         await self.on_changed(event)
