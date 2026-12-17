@@ -29,6 +29,11 @@ from app.modules.calendar_integrations.google_oauth_state import (
     GoogleCalendarOAuthStore,
 )
 from app.modules.calendar_integrations.google_service import GoogleCalendarService
+from app.modules.calendar_integrations.import_schemas import (
+    CalendarImportRequest,
+    CalendarImportResult,
+)
+from app.modules.calendar_integrations.import_service import CalendarImportService
 from app.modules.calendar_integrations.models import CalendarConnection, CalendarProvider
 from app.modules.calendar_integrations.repository import CalendarRepository
 from app.modules.calendar_integrations.yandex import (
@@ -46,6 +51,7 @@ GOOGLE_OAUTH_PATH = "/calendar-integrations/google/oauth"
 GOOGLE_OAUTH_COOKIE = "calendar_oauth_google"
 CurrentContext = Annotated[AuthContext, Depends(get_auth_context)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+ProviderHTTP = Annotated[httpx.AsyncClient, Depends(get_oauth_http_client)]
 
 
 class CalendarConnectionStatus(BaseModel):
@@ -75,7 +81,7 @@ StoreDep = Annotated[GoogleCalendarOAuthStore, Depends(get_store)]
 def get_google_service(
     repository: RepositoryDep,
     settings: SettingsDep,
-    http: Annotated[httpx.AsyncClient, Depends(get_oauth_http_client)],
+    http: ProviderHTTP,
     clock: Annotated[Clock, Depends(get_clock)],
 ) -> GoogleCalendarService:
     return GoogleCalendarService(repository, GoogleCalendarClient.configured(settings, http), clock)
@@ -87,7 +93,7 @@ ServiceDep = Annotated[GoogleCalendarService, Depends(get_google_service)]
 def get_yandex_service(
     repository: RepositoryDep,
     settings: SettingsDep,
-    http: Annotated[httpx.AsyncClient, Depends(get_oauth_http_client)],
+    http: ProviderHTTP,
     clock: Annotated[Clock, Depends(get_clock)],
 ) -> YandexCalendarService:
     if settings.calendar_credentials_key is None:
@@ -295,3 +301,29 @@ async def disconnect_yandex(context: CurrentContext, repository: RepositoryDep) 
     async with repository.session.begin():
         await repository.delete_connection(context.user.id, "yandex")
     return Response(status_code=204)
+
+
+@router.post(
+    "/{provider}/import",
+    dependencies=[Depends(require_trusted_origin)],
+    summary="Импортировать события выбранных календарей за период",
+)
+async def import_events(
+    provider: CalendarProvider,
+    body: CalendarImportRequest,
+    context: CurrentContext,
+    repository: RepositoryDep,
+    settings: SettingsDep,
+    http: ProviderHTTP,
+    clock: Annotated[Clock, Depends(get_clock)],
+    limiter: Annotated[AuthRateLimiter, Depends(get_auth_limiter)],
+) -> CalendarImportResult:
+    await limiter.enforce("calendar-import", str(context.user.id), 10, 60)
+    importer = CalendarImportService(repository, clock)
+    if provider == "google":
+        return await importer.run(
+            context, provider, get_google_service(repository, settings, http, clock), body
+        )
+    return await importer.run(
+        context, provider, get_yandex_service(repository, settings, http, clock), body
+    )

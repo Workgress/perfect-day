@@ -277,15 +277,22 @@ class GoogleCalendarClient:
             raise AppError(422, "VALIDATION_ERROR", "Выберите период не длиннее 42 дней.")
         if not calendar.id or calendar.id in {".", ".."}:
             raise AppError(422, "VALIDATION_ERROR", "Укажите календарь из списка.")
-        lower, _ = local_day_bounds(from_date, parse_timezone(timezone))
-        _, upper = local_day_bounds(to_date, parse_timezone(timezone))
-        if calendar.timezone:
-            calendar_zone = parse_timezone(calendar.timezone)
-            provider_lower, _ = local_day_bounds(from_date, calendar_zone)
-            _, provider_upper = local_day_bounds(to_date, calendar_zone)
-        else:
-            # The provider also filters by its own calendar dates for all-day events.
-            provider_lower, provider_upper = lower - timedelta(days=2), upper + timedelta(days=2)
+        try:
+            zone = parse_timezone(timezone)
+            lower, _ = local_day_bounds(from_date, zone)
+            _, upper = local_day_bounds(to_date, zone)
+            if calendar.timezone:
+                calendar_zone = parse_timezone(calendar.timezone)
+                provider_lower, _ = local_day_bounds(from_date, calendar_zone)
+                _, provider_upper = local_day_bounds(to_date, calendar_zone)
+            else:
+                # The provider also filters by its own calendar dates for all-day events.
+                provider_lower, provider_upper = (
+                    lower - timedelta(days=2),
+                    upper + timedelta(days=2),
+                )
+        except (ValueError, OverflowError):
+            raise AppError(422, "VALIDATION_ERROR", "Выберите допустимые даты импорта.") from None
         parameters = {
             "timeMin": min(lower, provider_lower).isoformat(),
             "timeMax": max(upper, provider_upper).isoformat(),

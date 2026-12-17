@@ -1,4 +1,6 @@
 from base64 import b64encode
+from datetime import date
+from xml.sax.saxutils import escape
 
 import httpx
 import pytest
@@ -8,13 +10,14 @@ from sqlalchemy import select
 
 from app.core.security import decode_access_token
 from app.modules.auth.oauth_router import get_oauth_http_client
-from app.modules.calendar_integrations.models import CalendarConnection
+from app.modules.calendar_integrations.models import CalendarConnection, ImportedCalendarEvent
+from app.modules.calendar_integrations.yandex import ORIGIN
 from tests.integration.test_auth import AuthAPI
 from tests.integration.test_auth import alembic_config as alembic_config
 from tests.integration.test_auth import auth_api as auth_api
 from tests.integration.test_auth import engine as engine
 from tests.integration.test_auth import migrated_url as migrated_url
-from tests.unit.test_yandex_calendar_client import discovery
+from tests.unit.test_yandex_calendar_client import CALENDAR, discovery, multistatus, row
 
 pytestmark = pytest.mark.docker
 BASE = "/api/v1/calendar-integrations"
@@ -38,6 +41,16 @@ async def test_yandex_connect_lists_calendars_and_marks_revoked_password(auth_ap
         expected = "Basic " + b64encode(b"owner@yandex.ru:fixture-app-password").decode()
         if revoked or request.headers.get("authorization") != expected:
             return httpx.Response(401)
+        if request.method == "REPORT":
+            assert request.url.path == CALENDAR
+            ical = (
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+                "UID:day-off\r\nDTSTAMP:20261201T000000Z\r\nDTSTART;VALUE=DATE:20261217\r\n"
+                "SUMMARY:Выходной\r\nTRANSP:TRANSPARENT\r\nEND:VEVENT\r\nEND:VCALENDAR"
+            )
+            return multistatus(
+                row(f"{CALENDAR}day-off.ics", f"<c:calendar-data>{escape(ical)}</c:calendar-data>")
+            )
         return discovery(request)
 
     async def provider():
@@ -65,6 +78,29 @@ async def test_yandex_connect_lists_calendars_and_marks_revoked_password(auth_ap
     listed = await api.client.get(f"{BASE}/yandex/calendars", headers=headers)
     assert listed.status_code == 200 and listed.headers["cache-control"] == "no-store"
     assert [item["name"] for item in listed.json()] == ["Работа"]
+    imported = await api.client.post(
+        f"{BASE}/yandex/import",
+        headers=headers,
+        json={
+            "calendar_ids": [f"{ORIGIN.rstrip('/')}{CALENDAR}"],
+            "from": "2026-12-17",
+            "to": "2026-12-17",
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["events_upserted"] == 1
+    async with api.app.state.sessionmaker() as session, session.begin():
+        imported_event = await session.scalar(
+            select(ImportedCalendarEvent)
+            .join(CalendarConnection)
+            .where(CalendarConnection.user_id == user_id)
+        )
+        assert imported_event is not None
+        assert (imported_event.start_date, imported_event.end_date) == (
+            date(2026, 12, 17),
+            date(2026, 12, 18),
+        )
+        assert imported_event.start_at is None and not imported_event.is_busy
     revoked = True
     refused = await api.client.get(f"{BASE}/yandex/calendars", headers=headers)
     assert refused.status_code == 409

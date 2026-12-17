@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -12,8 +13,9 @@ from app.core.security import decode_access_token
 from app.modules.auth.models import ExternalIdentity
 from app.modules.auth.oauth_router import get_oauth_http_client
 from app.modules.calendar_integrations.google import EVENTS_SCOPE, LIST_SCOPE
-from app.modules.calendar_integrations.models import CalendarConnection
+from app.modules.calendar_integrations.models import CalendarConnection, ImportedCalendarEvent
 from app.modules.calendar_integrations.repository import CalendarRepository
+from app.modules.users.models import UserProfile
 from tests.auth.test_oauth_provider import google_token, jwks
 from tests.auth.test_oauth_provider import signing_key as signing_key
 from tests.integration.test_auth import AuthAPI
@@ -41,6 +43,9 @@ class GoogleStub:
         self.exchanges = 0
         self.refreshes = 0
         self.pages: list[str | None] = []
+        self.event_pages: dict[str, list[dict]] = {}
+        self.event_requests: list[str] = []
+        self.failed_calendar: str | None = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/token":
@@ -74,7 +79,6 @@ class GoogleStub:
             )
         if request.url.path == "/oauth2/v3/certs":
             return httpx.Response(200, json=jwks(self.signing_key))
-        assert request.url.path == "/calendar/v3/users/me/calendarList"
         assert request.headers["authorization"] in {
             "Bearer initial-google-access",
             "Bearer updated-google-access",
@@ -84,6 +88,13 @@ class GoogleStub:
             and request.headers["authorization"] == "Bearer initial-google-access"
         ):
             return httpx.Response(401)
+        if request.url.path.endswith("/events"):
+            calendar_id = request.url.path.split("/")[-2]
+            self.event_requests.append(calendar_id)
+            if calendar_id == self.failed_calendar:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"items": self.event_pages.get(calendar_id, [])})
+        assert request.url.path == "/calendar/v3/users/me/calendarList"
         cursor = request.url.params.get("pageToken")
         self.pages.append(cursor)
         if cursor is None:
@@ -225,6 +236,112 @@ async def test_calendar_oauth_is_session_bound_and_keeps_tokens_server_side(goog
         {"provider": "google", "status": "disconnected"},
         {"provider": "yandex", "status": "disconnected"},
     ]
+
+
+async def test_manual_import_updates_selected_period_only_after_all_reads_succeed(google_api):
+    api, stub = google_api
+    token, headers = await authenticate(api)
+    ticket = await calendar_ticket(api, await start_google(api, stub, headers))
+    complete = await api.client.post(f"{OAUTH}/complete", json={"code": ticket}, headers=headers)
+    assert complete.status_code == 200
+    user_id = decode_access_token(token, api.settings).sub
+    async with api.app.state.sessionmaker() as session, session.begin():
+        session.add(UserProfile(user_id=user_id, timezone="Asia/Yekaterinburg"))
+
+    def meeting(event_id: str, day: int, hour: int) -> dict:
+        return {
+            "id": event_id,
+            "start": {"dateTime": f"2026-12-{day}T{hour:02}:00:00+05:00"},
+            "end": {"dateTime": f"2026-12-{day}T{hour:02}:30:00+05:00"},
+        }
+
+    async def stored():
+        async with api.app.state.sessionmaker() as session, session.begin():
+            connection = await session.scalar(
+                select(CalendarConnection).where(CalendarConnection.user_id == user_id)
+            )
+            assert connection is not None
+            rows = await session.scalars(
+                select(ImportedCalendarEvent).where(
+                    ImportedCalendarEvent.connection_id == connection.id
+                )
+            )
+            return connection.last_imported_at, {event.event_id: event for event in rows}
+
+    path = f"{BASE}/google/import"
+    body = {"calendar_ids": ["work", "personal"], "from": "2026-12-17", "to": "2026-12-18"}
+    stub.event_pages = {
+        "work": [meeting("meeting", 17, 14), meeting("cancelled", 17, 1), meeting("later", 18, 14)],
+        "personal": [meeting("personal-meeting", 17, 14)],
+    }
+    unauthorized = await api.client.post(
+        path, json=body | {"calendar_ids": ["work", "unknown"]}, headers=headers
+    )
+    assert unauthorized.status_code == 404 and stub.event_requests == []
+    initial = await api.client.post(path, json=body, headers=headers)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["events_upserted"] == 4
+    stamp, before = await stored()
+    assert stamp is not None
+    day = body | {"to": "2026-12-17"}
+    stub.event_pages["work"] = [meeting("meeting", 17, 16)]
+    stub.failed_calendar = "personal"
+    failed = await api.client.post(path, json=day, headers=headers)
+    assert failed.status_code == 503
+    failed_stamp, after = await stored()
+    assert failed_stamp == stamp and set(after) == set(before)
+    assert after["meeting"].start_at == before["meeting"].start_at
+    updated = await api.client.post(path, json=day | {"calendar_ids": ["work"]}, headers=headers)
+    assert updated.status_code == 200, updated.text
+    assert updated.json() | {"imported_at": None} == {
+        "provider": "google",
+        "imported_at": None,
+        "events_received": 1,
+        "events_upserted": 1,
+        "events_removed": 1,
+    }
+    _, after = await stored()
+    assert set(after) == {"meeting", "later", "personal-meeting"}
+    assert after["meeting"].id == before["meeting"].id
+    assert after["meeting"].start_at == datetime(2026, 12, 17, 11, tzinfo=UTC)
+    repeated = await api.client.post(path, json=day | {"calendar_ids": ["work"]}, headers=headers)
+    assert repeated.status_code == 200
+    assert repeated.json()["events_upserted"] == repeated.json()["events_removed"] == 0
+
+
+async def test_slow_import_cannot_write_after_another_import_commits(google_api) -> None:
+    api, stub = google_api
+    _, headers = await authenticate(api)
+    ticket = await calendar_ticket(api, await start_google(api, stub, headers))
+    complete = await api.client.post(f"{OAUTH}/complete", json={"code": ticket}, headers=headers)
+    assert complete.status_code == 200
+    first_read = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        response = stub(request)
+        if request.url.path.endswith("/events") and not first_read.is_set():
+            first_read.set()
+            await release_first.wait()
+        return response
+
+    async def provider():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            yield client
+
+    api.app.dependency_overrides[get_oauth_http_client] = provider
+    body = {"calendar_ids": ["work"], "from": "2026-12-17", "to": "2026-12-17"}
+    path = f"{BASE}/google/import"
+    slow = asyncio.create_task(api.client.post(path, json=body, headers=headers))
+    try:
+        await asyncio.wait_for(first_read.wait(), timeout=5)
+        fast = await asyncio.wait_for(api.client.post(path, json=body, headers=headers), timeout=5)
+        assert fast.status_code == 200, fast.text
+    finally:
+        release_first.set()
+        rejected = await asyncio.wait_for(slow, timeout=5)
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "CALENDAR_IMPORT_CONFLICT"
 
 
 async def test_calendar_refresh_serializes_and_marks_revoked_access(google_api) -> None:

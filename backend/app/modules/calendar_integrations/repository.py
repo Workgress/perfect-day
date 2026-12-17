@@ -6,7 +6,20 @@ from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import SecretStr
-from sqlalchemy import and_, delete, func, or_, select, tuple_
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    Uuid,
+    and_,
+    any_,
+    bindparam,
+    delete,
+    func,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +50,20 @@ class CalendarEventData:
             object.__setattr__(self, "start_at", to_utc(self.start_at))
         if self.end_at is not None:
             object.__setattr__(self, "end_at", to_utc(self.end_at))
+
+    @property
+    def source_key(self) -> tuple[str, str, str | None]:
+        return self.calendar_id, self.event_id, self.occurrence_id
+
+
+def _overlaps(
+    start_at: datetime, end_at: datetime, start_date: date, end_date: date
+) -> ColumnElement[bool]:
+    event = ImportedCalendarEvent
+    return or_(
+        and_(event.start_at < to_utc(end_at), event.end_at > to_utc(start_at)),
+        and_(event.start_date < end_date, event.end_date > start_date),
+    )
 
 
 class CalendarRepository:
@@ -144,9 +171,7 @@ class CalendarRepository:
             )
         if not events:
             return []
-        by_source = {
-            (event.calendar_id, event.event_id, event.occurrence_id): event for event in events
-        }
+        by_source = {event.source_key: event for event in events}
         statement = insert(ImportedCalendarEvent)
         columns = ("title", "is_busy", "start_at", "end_at", "start_date", "end_date")
         incoming = {column: getattr(statement.excluded, column) for column in columns}
@@ -164,6 +189,46 @@ class CalendarRepository:
             )
         )
 
+    async def reconcile_events(
+        self,
+        user_id: UUID,
+        connection_id: UUID,
+        calendar_ids: Sequence[str],
+        events: Sequence[CalendarEventData],
+        *,
+        start_at: datetime,
+        end_at: datetime,
+        start_date: date,
+        end_date: date,
+    ) -> tuple[int, int, datetime]:
+        upserted = await self.upsert_events(user_id, connection_id, events)
+        incoming = {item.source_key for item in events}
+        event = ImportedCalendarEvent
+        rows = await self.session.execute(
+            select(event.id, event.calendar_id, event.event_id, event.occurrence_id).where(
+                event.connection_id == connection_id,
+                event.calendar_id.in_(calendar_ids),
+                _overlaps(start_at, end_at, start_date, end_date),
+            )
+        )
+        stale = [
+            row_id
+            for row_id, calendar_id, event_id, occurrence_id in rows
+            if (calendar_id, event_id, occurrence_id) not in incoming
+        ]
+        if stale:
+            await self.session.execute(
+                delete(event).where(event.id == any_(bindparam("stale", stale, type_=ARRAY(Uuid))))
+            )
+        imported_at = await self.session.scalar(
+            update(CalendarConnection)
+            .where(CalendarConnection.id == connection_id)
+            .values(last_imported_at=func.clock_timestamp())
+            .returning(CalendarConnection.last_imported_at)
+        )
+        assert imported_at is not None
+        return len(upserted), len(stale), imported_at
+
     async def events_for_period(
         self,
         user_id: UUID,
@@ -179,10 +244,7 @@ class CalendarRepository:
             .join(CalendarConnection)
             .where(
                 CalendarConnection.user_id == user_id,
-                or_(
-                    and_(event.start_at < to_utc(end_at), event.end_at > to_utc(start_at)),
-                    and_(event.start_date < end_date, event.end_date > start_date),
-                ),
+                _overlaps(start_at, end_at, start_date, end_date),
             )
             .order_by(event.start_date, event.start_at, event.id)
         )
