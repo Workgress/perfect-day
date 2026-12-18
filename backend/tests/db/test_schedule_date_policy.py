@@ -128,12 +128,17 @@ async def test_manual_date_patch_preserves_date_lock_and_updates_both_days(
     tasks = TaskService(session, CLOCK, coordinator=scheduler)
     moved = await tasks.patch(user_id, task_id, TaskPatch(version=version, planned_date=target_day))
     assert moved.planned_date == target_day
+    assert moved.status == TaskStatus.PENDING
     session.expire_all()
     stored = await session.get(Task, task_id)
     assert stored is not None and stored.is_date_locked is True
+    assert stored.status == TaskStatus.PENDING
     assert stored.moved_from_date is None
     active = await ScheduleRepository(session).active(user_id, (DAY, target_day))
     assert set(active) == {DAY, target_day}
     assert active[DAY].version == 2
     assert not any(saved.task_id == task_id for saved in active[DAY].slots)
-    assert any(saved.task_id == task_id for saved in active[target_day].slots)
+    assert not any(saved.task_id == task_id for saved in active[target_day].slots)
+    destination = await ScheduleReader(session).get(user_id, target_day)
+    assert destination is not None
+    assert any(item.task_id == task_id for item in destination.unscheduled)

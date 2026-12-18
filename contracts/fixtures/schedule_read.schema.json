@@ -1,5 +1,107 @@
 {
   "$defs": {
+    "CalendarProvider": {
+      "enum": [
+        "google",
+        "yandex"
+      ],
+      "type": "string"
+    },
+    "ExternalCalendarEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/CalendarProvider"
+        },
+        "calendar_id": {
+          "title": "Calendar Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "is_busy": {
+          "title": "Is Busy",
+          "type": "boolean"
+        },
+        "start_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Start At"
+        },
+        "end_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "End At"
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Start Date"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "End Date"
+        },
+        "conflicting_task_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Conflicting Task Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "calendar_id",
+        "title",
+        "is_busy",
+        "start_at",
+        "end_at",
+        "start_date",
+        "end_date",
+        "conflicting_task_ids"
+      ],
+      "title": "ExternalCalendarEvent",
+      "type": "object"
+    },
     "ScheduleReadMetrics": {
       "additionalProperties": false,
       "properties": {
@@ -293,6 +395,14 @@
         "$ref": "#/$defs/ScheduleReadMove"
       },
       "title": "Moves",
+      "type": "array"
+    },
+    "external_events": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExternalCalendarEvent"
+      },
+      "title": "External Events",
       "type": "array"
     }
   },

@@ -8,9 +8,11 @@ import pytest
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.core.config import Env, Settings
 from app.core.errors import AppError
 from app.core.time import FrozenClock
 from app.modules.planner.contracts import PlanContext, PlanResult
+from app.modules.schedule import repair
 from app.modules.schedule.models import (
     OnboardingCompletion,
     Schedule,
@@ -689,6 +691,62 @@ async def test_explicit_recovery_preserves_orphaned_completed_time_in_new_versio
         (s.start_at, s.end_at) == interval and "DELETED_TASK_HISTORY" in s.reason_codes
         for s in repeated.slots
     )
+
+
+async def test_repair_command_checks_version_and_requires_apply(
+    engine: AsyncEngine,
+    migrated_url: str,
+    committed_planner_user: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = committed_planner_user
+    settings = Settings(_env_file=None, env=Env.TEST, database_url=migrated_url)
+    monkeypatch.setattr(repair, "get_settings", lambda: settings)
+    monkeypatch.setattr(repair, "SystemClock", lambda: CLOCK)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as session, session.begin():
+        service = ScheduleService(session, CLOCK)
+        await service.complete(user_id, uuid4(), request())
+        task = await session.scalar(select(Task).where(Task.user_id == user_id))
+        assert task is not None
+        task.status = TaskStatus.DONE
+        task.completed_at = NOW
+        await session.flush()
+        await service.replan(user_id, DAY, ScheduleTrigger.STATUS_CHANGED)
+        row = (await service.repository.active(user_id, (DAY,)))[DAY]
+        version = row.version
+        task_id = task.id
+        slot = next(item for item in row.slots if item.task_id == task_id)
+        interval = slot.start_at, slot.end_at
+
+    await repair.repair(user_id, DAY, version, apply=True)
+    async with factory() as session, session.begin():
+        row = (await ScheduleService(session, CLOCK).repository.active(user_id, (DAY,)))[DAY]
+        assert row.version == version
+        await session.execute(
+            update(ScheduleSlot).where(ScheduleSlot.task_id == task_id).values(task_id=None)
+        )
+        await session.execute(delete(Task).where(Task.id == task_id))
+
+    with pytest.raises(ValueError, match="Schedule version changed"):
+        await repair.repair(user_id, DAY, version - 1, apply=True)
+    await repair.repair(user_id, DAY, version, apply=False)
+    async with factory() as session:
+        row = (await ScheduleService(session, CLOCK).repository.active(user_id, (DAY,)))[DAY]
+        assert row.version == version and any(
+            item.kind.value == "task" and item.task_id is None for item in row.slots
+        )
+
+    await repair.repair(user_id, DAY, version, apply=True)
+    async with factory() as session:
+        restored = await ScheduleReader(session).get(user_id, DAY)
+        assert restored is not None and restored.version == version + 1
+        recovered = next(
+            item for item in restored.slots if "DELETED_TASK_HISTORY" in item.reason_codes
+        )
+        assert (recovered.start_at, recovered.end_at) == interval
+        assert recovered.kind == "rest" and recovered.task_id is None
 
 
 @pytest.mark.parametrize("lunch", [False, True])
