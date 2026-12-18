@@ -233,7 +233,12 @@ async def test_deletion_keeps_past_started_and_completed_placements(
         task_id = row.id
         plan = await make_schedule(session, user, date=DAY)
         await make_slot(session, plan, row, start_at=start, end_at=end)
-    await tasks.delete(user_id, task_id, 1)
+    if hour == 16:
+        with pytest.raises(AppError) as error:
+            await tasks.delete(user_id, task_id, 1)
+        assert error.value.body.code == "TASK_COMPLETED_DELETE_FORBIDDEN"
+    else:
+        await tasks.delete(user_id, task_id, 1)
     assert (await placements(session, user_id))[task_id] == (start, end)
 
 

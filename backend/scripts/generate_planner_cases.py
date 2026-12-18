@@ -75,6 +75,13 @@ class Case:
     previous: tuple[PlanSlot, ...] | None = None
 
     def document(self) -> dict[str, Any]:
+        snapshot = CONTEXT.dump_python(self.context, mode="json")
+        # Keep existing fixtures portable: missing optional occupancy means no events.
+        if not self.context.busy_intervals:
+            snapshot.pop("busy_intervals")
+        for day in snapshot["future_days"]:
+            if not day["busy_intervals"]:
+                day.pop("busy_intervals")
         if self.previous is None:
             entry, expected = (
                 "build_schedule",
@@ -90,7 +97,7 @@ class Case:
             "tags": list(self.tags),
             "entrypoint": entry,
             "input": {
-                "context": CONTEXT.dump_python(self.context, mode="json"),
+                "context": snapshot,
                 "previous_slots": SLOTS.dump_python(self.previous, mode="json")
                 if self.previous is not None
                 else None,

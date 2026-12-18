@@ -14,7 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.core.time import Clock, parse_timezone, to_utc
+from app.core.time import Clock, LocalTimeError, parse_timezone, to_utc
+from app.modules.imported_events.repository import ImportedEventRepository
 from app.modules.planner.constraints import ConstraintError
 from app.modules.planner.contracts import (
     FutureDay,
@@ -91,8 +92,20 @@ class ScheduleService:
         self.session = session
         self.clock = clock
         self.repository = ScheduleRepository(session)
+        self.imported_events = ImportedEventRepository(session)
         self.profiles = ProfileService(session, clock)
         self.builder = builder
+
+    async def external_busy_by_day(
+        self, user_id: UUID, days: tuple[date, ...], timezone: str
+    ) -> dict[date, tuple[Interval, ...]]:
+        try:
+            return await self.imported_events.busy_by_day(user_id, days, timezone)
+        except (LocalTimeError, OverflowError) as exc:
+            code = exc.code if isinstance(exc, LocalTimeError) else "DATE_RANGE_UNSUPPORTED"
+            raise ProfileValidationError(
+                "planned_date", code, "Выбранная дата недоступна в часовом поясе профиля"
+            ) from exc
 
     async def lock_user(self, user_id: UUID) -> None:
         if not await self.repository.lock_user(user_id):
@@ -223,7 +236,8 @@ class ScheduleService:
             PlanTask(TaskRef(task_index=index), task.type.value, task.duration_min, today)
             for index, task in enumerate(body.tasks)
         )
-        context = PlanContext(profile, today, now, tasks, mode)
+        busy = await self.external_busy_by_day(user_id, (today,), profile.timezone)
+        context = PlanContext(profile, today, now, tasks, mode, busy_intervals=busy[today])
         try:
             grid = make_time_grid(context)
         except PlannerTimeError as exc:
@@ -387,12 +401,14 @@ class ScheduleService:
             previous = saved_slots(schedule, {row.id: row for row in rows})
             if any(row.planned_date != body.planned_date for row in rows):
                 raise _error("CONFLICT", "Дата задачи не совпадает с сохранённым расписанием")
+            busy = await self.external_busy_by_day(user_id, (body.planned_date,), profile.timezone)
             context = PlanContext(
                 profile,
                 body.planned_date,
                 to_utc(self.clock.now()),
                 tuple(task_snapshot(row) for row in rows),
                 "replan",
+                busy_intervals=busy[body.planned_date],
             )
             try:
                 bounds = make_time_grid(context).day_bounds
@@ -450,6 +466,7 @@ class ScheduleService:
                 if slot.task_id is not None
             }
             rows = await self.repository.tasks(user_id, days, history)
+            busy = await self.external_busy_by_day(user_id, days, profile.timezone)
             by_id = {row.id: row for row in rows}
             snapshots = {}
             for selected in days:
@@ -486,6 +503,7 @@ class ScheduleService:
                         "replan",
                         allow_date_change=allow_date_change,
                         fixed_slots=recovered,
+                        busy_intervals=busy[selected],
                     ),
                     previous,
                 )
@@ -511,6 +529,7 @@ class ScheduleService:
                                 else None,
                             ),
                         ),
+                        busy_intervals=ctx.busy_intervals,
                     )
                     for selected, (ctx, saved) in snapshots.items()
                     if selected != day
@@ -585,7 +604,7 @@ class ScheduleService:
                 row.moved_from_date = move.from_date
                 row.planned_date = move.to_date
                 changed_tasks.add(row.id)
-            saved = []
+            saved_versions = []
             for target in (plan, *plan.future_plans):
                 for change in target.status_changes:
                     assert change.task.task_id is not None
@@ -593,10 +612,10 @@ class ScheduleService:
                     if row.deleted_at is None:
                         row.status = TaskStatus(change.next)
                         changed_tasks.add(row.id)
-                saved.append(await self._save_plan(user_id, target, trigger))
-            saved[0].summary = {
-                **saved[0].summary,
-                "future_schedule_ids": [str(row.id) for row in saved[1:]],
+                saved_versions.append(await self._save_plan(user_id, target, trigger))
+            saved_versions[0].summary = {
+                **saved_versions[0].summary,
+                "future_schedule_ids": [str(row.id) for row in saved_versions[1:]],
             }
             for task_id in changed_tasks:
                 by_id[task_id].version += 1

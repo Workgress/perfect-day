@@ -66,11 +66,14 @@ class _CalculationCache:
     failed_targets: set[tuple[PlanProfile, datetime, FutureDay, PlanTask, int]] = field(
         default_factory=set
     )
+    conflicting_targets: set[tuple[PlanProfile, datetime, FutureDay]] = field(default_factory=set)
 
     def fits_target_budget(
         self, context: PlanContext, task: PlanTask, snapshot: FutureDay, policy: DayPolicy
     ) -> bool:
         key = context.profile, context.now, snapshot
+        if key in self.conflicting_targets:
+            return False
         if key not in self.target_budgets:
             base = PlanContext(
                 context.profile,
@@ -79,8 +82,12 @@ class _CalculationCache:
                 snapshot.tasks,
                 "replan",
                 snapshot.fixed_slots,
+                busy_intervals=snapshot.busy_intervals,
             )
             prepared = prepare_day(base, load_factor=policy.load_factor)
+            if prepared.warnings:
+                self.conflicting_targets.add(key)
+                return False
             upper = summarize_day(prepared, required_breaks=())
             intense = sum(
                 item.duration_min
@@ -252,6 +259,7 @@ def _build_day(
             prepared, placed_slots=placed, required_breaks=breaks, critical_level=critical_level
         ),
         status_changes=tuple(status_changes),
+        warnings=prepared.warnings,
     )
 
 
@@ -305,6 +313,7 @@ def _find_target(
             proposed.tasks,
             "replan",
             proposed.fixed_slots,
+            busy_intervals=proposed.busy_intervals,
         )
         result = _build_schedule(probe, cache, require_complete=True)
         if not result.unscheduled and any(slot.task == task.ref for slot in result.slots):
@@ -416,7 +425,11 @@ def _build_schedule(
         ),
     )
     tasks = {task.ref: task for task in context.tasks}
-    warnings = [*day_recommendations(context, result, policy, shortfall), *unavailable]
+    warnings = [
+        *result.warnings,
+        *day_recommendations(context, result, policy, shortfall),
+        *unavailable,
+    ]
     for move in moves:
         target = target_plans[move.to_date]
         message = move_recommendation(

@@ -7,6 +7,25 @@ from app.core.time import LocalTimeError, local_day_bounds, local_time_candidate
 from app.modules.planner.contracts import Interval
 
 
+def subtract_intervals(
+    windows: tuple[Interval, ...], occupied: tuple[Interval, ...]
+) -> tuple[Interval, ...]:
+    result = []
+    ordered = sorted(occupied, key=lambda item: item.start)
+    for window in windows:
+        cursor = window.start
+        for item in ordered:
+            start, end = max(window.start, item.start), min(window.end, item.end)
+            if start >= end or end <= cursor:
+                continue
+            if cursor < start:
+                result.append(Interval(cursor, start))
+            cursor = max(cursor, end)
+        if cursor < window.end:
+            result.append(Interval(cursor, window.end))
+    return tuple(result)
+
+
 class Regime(Protocol):
     @property
     def timezone(self) -> str: ...
