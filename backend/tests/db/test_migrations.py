@@ -15,6 +15,8 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db.models import metadata
+from app.modules.calendar_integrations.models import CalendarConnection, ImportedCalendarEvent
+from app.modules.imported_events.models import ImportedEvent
 from app.modules.users.models import User
 
 pytestmark = pytest.mark.docker
@@ -33,6 +35,7 @@ EXPECTED_TABLES = {
     "external_identities",
     "calendar_connections",
     "imported_calendar_events",
+    "imported_events",
 }
 
 
@@ -65,6 +68,93 @@ async def test_migrations_match_models(engine: AsyncEngine) -> None:
         diff = await connection.run_sync(_diff)
 
     assert diff == []
+
+
+@pytest.mark.parametrize("starting_revision", ["0014_calendar_storage", "0014_imported_events"])
+async def test_calendar_merge_preserves_rows_from_either_existing_revision(
+    engine: AsyncEngine, alembic_config: Config, starting_revision: str
+) -> None:
+    user_id, event_id, connection_id = uuid4(), uuid4(), uuid4()
+    day = date(2026, 12, 21)
+    start = datetime.combine(day, time(10), UTC)
+    end = start + timedelta(minutes=30)
+    try:
+        await asyncio.to_thread(command.downgrade, alembic_config, "0013_protect_schedule_history")
+        await asyncio.to_thread(command.upgrade, alembic_config, starting_revision)
+        async with engine.begin() as connection:
+            await connection.execute(
+                User.__table__.insert().values(
+                    id=user_id, email=f"calendar-{user_id}@example.ru", password_hash="hash"
+                )
+            )
+            if starting_revision == "0014_calendar_storage":
+                await connection.execute(
+                    CalendarConnection.__table__.insert().values(
+                        id=connection_id,
+                        user_id=user_id,
+                        provider="yandex",
+                        account_id="test-account",
+                        encrypted_credentials=b"test-ciphertext",
+                    )
+                )
+                await connection.execute(
+                    ImportedCalendarEvent.__table__.insert().values(
+                        id=event_id,
+                        connection_id=connection_id,
+                        calendar_id="calendar",
+                        event_id="all-day",
+                        title="Holiday",
+                        is_busy=True,
+                        start_date=day,
+                        end_date=day + timedelta(days=1),
+                    )
+                )
+            else:
+                await connection.execute(
+                    ImportedEvent.__table__.insert().values(
+                        id=event_id,
+                        user_id=user_id,
+                        source_id="calendar",
+                        external_id="meeting",
+                        start_at=start,
+                        end_at=end,
+                    )
+                )
+
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+        async with engine.connect() as connection:
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == (
+                "0015_merge_calendar_events"
+            )
+            assert await connection.run_sync(_diff) == []
+            if starting_revision == "0014_calendar_storage":
+                assert (
+                    await connection.scalar(
+                        select(CalendarConnection.encrypted_credentials).where(
+                            CalendarConnection.id == connection_id
+                        )
+                    )
+                    == b"test-ciphertext"
+                )
+                assert (
+                    await connection.scalar(
+                        select(ImportedCalendarEvent.start_date).where(
+                            ImportedCalendarEvent.id == event_id
+                        )
+                    )
+                    == day
+                )
+            else:
+                assert (
+                    await connection.scalar(
+                        select(ImportedEvent.start_at).where(ImportedEvent.id == event_id)
+                    )
+                    == start
+                )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(delete(User).where(User.id == user_id))
+        await asyncio.to_thread(command.upgrade, alembic_config, "head")
 
 
 async def test_passwordless_migration_refuses_lossy_downgrade(

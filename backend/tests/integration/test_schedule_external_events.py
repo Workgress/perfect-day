@@ -7,6 +7,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.calendar_integrations.repository import CalendarEventData, CalendarRepository
+from app.modules.imported_events.models import ImportedEvent
 from tests.db.factories import make_user
 from tests.integration.test_schedule_read_api import DAY, create_task, get_schedule, snapshot
 from tests.integration.test_schedule_read_api import alembic_config as alembic_config
@@ -81,6 +82,17 @@ async def test_external_events_keep_conflicting_tasks_and_reserve_time_on_replan
                 ),
             ],
         )
+        session.add(
+            ImportedEvent(
+                user_id=api.user_id,
+                source_id="legacy-calendar",
+                external_id="overlapping-meeting",
+                start_at=datetime.combine(DAY, datetime.min.time(), UTC)
+                + timedelta(hours=4, minutes=45),
+                end_at=datetime.combine(DAY, datetime.min.time(), UTC)
+                + timedelta(hours=5, minutes=15),
+            )
+        )
         stranger = await make_user(session, f"{uuid4().hex}@auth-tests.example.com")
         foreign = await storage.save_connection(stranger.id, "google", "someone-else", {})
         await storage.upsert_events(stranger.id, foreign.id, [meeting("Private", 6, 0, 30)])
@@ -102,9 +114,9 @@ async def test_external_events_keep_conflicting_tasks_and_reserve_time_on_replan
     )
     assert period.status_code == 200, period.text
     scheduled, missing = period.json()["days"]
-    assert scheduled["occupancy"]["busy_min"] == 120
+    assert scheduled["occupancy"]["busy_min"] == 135
     free = scheduled["free_windows"]
-    assert any(window["start_at"] == f"{DAY}T05:00:00Z" for window in free)
+    assert any(window["start_at"] == f"{DAY}T05:15:00Z" for window in free)
     assert missing["status"] == "missing" and missing["occupancy"] is None
     assert missing["external_events"][0]["start_date"] == str(next_day)
 
@@ -122,7 +134,7 @@ async def test_external_events_keep_conflicting_tasks_and_reserve_time_on_replan
     )
     assert check.status_code == 200, check.text
     assert check.json()["allowed"] is False
-    assert check.json()["reasons"][0]["code"] == "INTERVAL_OCCUPIED"
+    assert check.json()["reasons"][0]["code"] == "EXTERNAL_INTERVAL_OCCUPIED"
     move = await api.request(
         "POST",
         f"/{movable['id']}/move",
@@ -134,6 +146,7 @@ async def test_external_events_keep_conflicting_tasks_and_reserve_time_on_replan
         },
     )
     assert move.status_code == 409, move.text
+    assert move.json()["error"]["code"] == "TASK_MOVE_NOT_ALLOWED"
     assert move.json()["error"]["details"]["kind"] == "external_event"
     assert (await get_schedule(api)).json() == overlaid
     assert await snapshot(api) == before

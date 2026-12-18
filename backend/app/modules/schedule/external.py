@@ -6,6 +6,7 @@ from uuid import UUID
 from app.core.time import LocalTimeError, local_day_bounds, parse_timezone
 from app.modules.calendar_integrations.models import ImportedCalendarEvent
 from app.modules.calendar_integrations.repository import CalendarRepository
+from app.modules.imported_events.repository import ImportedEventRepository
 from app.modules.planner.constraints import overlaps
 from app.modules.planner.contracts import Interval
 from app.modules.schedule.read_models import ExternalCalendarEvent, ScheduleReadResult
@@ -17,15 +18,43 @@ class DayEvent:
     interval: Interval
 
 
-async def external_events_by_day(
-    repository: CalendarRepository, user_id: UUID, timezones: Mapping[date, str]
-) -> dict[date, tuple[DayEvent, ...]]:
+def _day_windows(timezones: Mapping[date, str]) -> dict[date, Interval]:
     bounds = {}
     for day, timezone in timezones.items():
         try:
             bounds[day] = Interval(*local_day_bounds(day, parse_timezone(timezone)))
         except (LocalTimeError, OverflowError):
             continue
+    return bounds
+
+
+async def imported_busy_by_day(
+    repository: ImportedEventRepository, user_id: UUID, timezones: Mapping[date, str]
+) -> dict[date, tuple[Interval, ...]]:
+    bounds = _day_windows(timezones)
+    if not bounds:
+        return {}
+    intervals = await repository.busy_intervals(
+        user_id,
+        Interval(
+            min(window.start for window in bounds.values()),
+            max(window.end for window in bounds.values()),
+        ),
+    )
+    return {
+        day: tuple(
+            Interval(max(item.start, window.start), min(item.end, window.end))
+            for item in intervals
+            if overlaps(item, window)
+        )
+        for day, window in bounds.items()
+    }
+
+
+async def external_events_by_day(
+    repository: CalendarRepository, user_id: UUID, timezones: Mapping[date, str]
+) -> dict[date, tuple[DayEvent, ...]]:
+    bounds = _day_windows(timezones)
     if not bounds:
         return {}
     events = await repository.events_for_period(

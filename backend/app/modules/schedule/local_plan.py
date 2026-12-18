@@ -71,6 +71,7 @@ def plan_local_day(
         and slot.task not in fixed_refs
         and tasks[slot.task].status != "skipped"
     )
+    retained = frozenset(slot.task for slot in placed if slot.task is not None)
     future_systems = tuple(
         replace(slot, preservation="system")
         for slot in previous
@@ -95,7 +96,9 @@ def plan_local_day(
                 "TASK_PLACEMENT_NOT_ALLOWED",
             )
         selected = Interval(start_at, start_at + duration)
-        external_conflict = external_placement_refusal(context, selected)
+        external_conflict = external_placement_refusal(
+            context.busy_intervals, context.profile.timezone, selected
+        )
         if external_conflict is not None:
             raise placement_error(external_conflict, "TASK_PLACEMENT_NOT_ALLOWED")
 
@@ -109,7 +112,7 @@ def plan_local_day(
     new_systems = tuple(slot for slot in prepared.reserved_slots if slot not in fixed)
     if any(slot.task is not None for slot in new_systems):
         raise ConstraintError("FIXED_SLOT_REQUIRED", "Закреплённая задача отсутствует в плане")
-    check = placement_checker(prepared, placed_slots=placed)
+    check = placement_checker(prepared, placed_slots=placed, allow_existing_busy_conflicts=True)
     candidates = (
         (selected,)
         if selected is not None
@@ -118,7 +121,6 @@ def plan_local_day(
         else candidate_intervals(prepared.grid, task.duration_min)
     )
     best: PlanSlot | None = None
-    breaks: tuple[PlanSlot, ...] = ()
     failures: set[str] = set()
     for candidate in candidates:
         assert task is not None
@@ -143,16 +145,16 @@ def plan_local_day(
                 reason_codes=("ENERGY_RANKED" if selected is None else "TIME_SELECTED_BY_USER",),
                 explanation="Время выбрано пользователем." if selected is not None else None,
             )
-            breaks = evaluation.required_breaks
 
     if best is None:
-        breaks = day_breaks(prepared, placed)
         if not candidates:
             failures.add("NO_CONTIGUOUS_WINDOW" if prepared.grid.starts else "NO_AVAILABLE_TIME")
     else:
         new_slot = explain_slots(context, (best,), policy)[0] if selected is None else best
         placed = (*placed, new_slot)
 
+    break_plan = day_breaks(prepared, placed, retained)
+    breaks = break_plan.slots
     slots = tuple(
         sorted(
             (*fixed, *placed, *explain_slots(context, (*new_systems, *breaks), policy)),
@@ -186,6 +188,7 @@ def plan_local_day(
             placed_slots=placed,
             required_breaks=breaks,
             critical_level=policy.critical.level,
+            allow_existing_busy_conflicts=True,
         ),
         status_changes=(
             (TaskStatusChange(task.ref, "pending", "scheduled"),)
@@ -193,4 +196,7 @@ def plan_local_day(
             else ()
         ),
     )
-    return replace(result, warnings=day_recommendations(context, result, policy, shortfall))
+    return replace(
+        result,
+        warnings=(*break_plan.warnings, *day_recommendations(context, result, policy, shortfall)),
+    )

@@ -550,8 +550,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -825,8 +824,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -1100,8 +1098,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -1375,8 +1372,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -1650,8 +1646,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -1932,8 +1927,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -2207,8 +2201,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -2430,8 +2423,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -2584,8 +2576,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -2731,8 +2722,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -2893,8 +2883,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -3055,8 +3044,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -3225,8 +3213,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -3396,8 +3383,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -3561,8 +3547,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -3701,8 +3686,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -3852,8 +3836,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -4009,8 +3992,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -4207,8 +4189,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -4405,8 +4386,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -4603,8 +4583,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -4783,8 +4762,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -4906,8 +4884,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -5053,8 +5030,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -5212,8 +5188,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -5398,8 +5373,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": [
           {
@@ -5729,8 +5703,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": [
           {
@@ -5952,8 +5925,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": [
           {
@@ -6141,8 +6113,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": [
           {
@@ -6303,13 +6274,11 @@
             {
               "day": "2026-11-15",
               "tasks": [],
-              "fixed_slots": [],
-              "busy_intervals": []
+              "fixed_slots": []
             }
           ],
           "include_profile_lunch": true,
-          "allow_date_change": true,
-          "busy_intervals": []
+          "allow_date_change": true
         },
         "previous_slots": null
       },
@@ -6457,13 +6426,11 @@
             {
               "day": "2026-11-15",
               "tasks": [],
-              "fixed_slots": [],
-              "busy_intervals": []
+              "fixed_slots": []
             }
           ],
           "include_profile_lunch": true,
-          "allow_date_change": true,
-          "busy_intervals": []
+          "allow_date_change": true
         },
         "previous_slots": null
       },
@@ -6612,8 +6579,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": [
           {
@@ -6821,13 +6787,11 @@
             {
               "day": "2026-11-15",
               "tasks": [],
-              "fixed_slots": [],
-              "busy_intervals": []
+              "fixed_slots": []
             }
           ],
           "include_profile_lunch": true,
-          "allow_date_change": true,
-          "busy_intervals": []
+          "allow_date_change": true
         },
         "previous_slots": null
       },
@@ -7042,13 +7006,11 @@
             {
               "day": "2026-11-15",
               "tasks": [],
-              "fixed_slots": [],
-              "busy_intervals": []
+              "fixed_slots": []
             }
           ],
           "include_profile_lunch": true,
-          "allow_date_change": true,
-          "busy_intervals": []
+          "allow_date_change": true
         },
         "previous_slots": null
       },
@@ -7206,13 +7168,11 @@
             {
               "day": "2026-11-15",
               "tasks": [],
-              "fixed_slots": [],
-              "busy_intervals": []
+              "fixed_slots": []
             }
           ],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": []
       },
@@ -7397,8 +7357,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -7553,8 +7512,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },
@@ -7705,8 +7663,7 @@
           "fixed_slots": [],
           "future_days": [],
           "include_profile_lunch": true,
-          "allow_date_change": false,
-          "busy_intervals": []
+          "allow_date_change": false
         },
         "previous_slots": null
       },

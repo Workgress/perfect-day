@@ -4,10 +4,12 @@ from uuid import uuid4
 
 from app.modules.calendar_integrations.models import CalendarConnection, ImportedCalendarEvent
 from app.modules.calendar_integrations.repository import CalendarRepository
+from app.modules.imported_events.repository import ImportedEventRepository
 from app.modules.planner.contracts import Interval
 from app.modules.schedule.external import (
     busy_intervals,
     external_events_by_day,
+    imported_busy_by_day,
     read_external_events,
 )
 
@@ -71,3 +73,23 @@ async def test_external_events_skip_unrepresentable_local_dates() -> None:
         == {}
     )
     repository.events_for_period.assert_not_awaited()
+
+
+async def test_imported_busy_respects_each_saved_schedule_timezone() -> None:
+    repository = AsyncMock(spec=ImportedEventRepository)
+    owner = uuid4()
+    start = datetime(2026, 12, 21, 19, 30, tzinfo=UTC)
+    end = datetime(2026, 12, 22, 0, 30, tzinfo=UTC)
+    repository.busy_intervals.return_value = (Interval(start, end),)
+    days = await imported_busy_by_day(repository, owner, {DAY: "UTC", NEXT: "Asia/Yekaterinburg"})
+    repository.busy_intervals.assert_awaited_once_with(
+        owner,
+        Interval(
+            datetime(2026, 12, 21, 0, tzinfo=UTC),
+            datetime(2026, 12, 22, 19, tzinfo=UTC),
+        ),
+    )
+    assert days == {
+        DAY: (Interval(start, datetime(2026, 12, 22, 0, tzinfo=UTC)),),
+        NEXT: (Interval(start, end),),
+    }

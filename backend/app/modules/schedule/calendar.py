@@ -95,6 +95,7 @@ def calendar_period(
     days: tuple[SchedulePeriodReadDay, ...],
     profile: ProfileFields,
     external_events: Mapping[date, tuple[DayEvent, ...]] | None = None,
+    imported_busy: Mapping[date, tuple[Interval, ...]] | None = None,
 ) -> CalendarPeriodResult:
     summaries: list[CalendarDaySummary] = []
     details: list[CalendarDayDetails] = []
@@ -109,7 +110,10 @@ def calendar_period(
             reference = CalendarScheduleReference(
                 id=schedule.id, version=schedule.version, timezone=schedule.timezone
             )
-            occupancy, windows = day_occupancy(schedule, profile, busy_intervals(events))
+            legacy = imported_busy.get(day.date, ()) if imported_busy is not None else ()
+            occupancy, windows = day_occupancy(
+                schedule, profile, (*busy_intervals(events), *legacy)
+            )
             capacity += occupancy.capacity_min
             free += occupancy.free_min
             saved += 1

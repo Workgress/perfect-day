@@ -427,6 +427,10 @@ async def test_crud_does_not_modify_schedule(
     before = await snapshot()
     await service.patch(owner, task.id, TaskPatch(version=1, planned_date=date(2026, 11, 13)))
     await service.complete(owner, task.id, 2)
+    with pytest.raises(AppError) as error:
+        await service.delete(owner, task.id, 3)
+    assert error.value.body.code == "TASK_COMPLETED_DELETE_FORBIDDEN"
+    assert await snapshot() == before
     reopened = await service.reopen(owner, task.id, 3)
     await service.delete(owner, task.id, reopened.version)
     assert await snapshot() == before

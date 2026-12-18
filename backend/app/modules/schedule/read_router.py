@@ -84,7 +84,8 @@ async def read_calendar_period(
         days = await reader.get_period(user.id, query)
         try:
             events = await reader.get_period_events(user.id, days, settings.timezone)
-            return calendar_period(query, days, settings, events)
+            busy = await reader.get_period_busy(user.id, days, settings.timezone)
+            return calendar_period(query, days, settings, events, busy)
         except (LocalTimeError, OverflowError) as exc:
             raise AppError(
                 422, "VALIDATION_ERROR", "Дата недоступна в часовом поясе плана"

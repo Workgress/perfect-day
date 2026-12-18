@@ -12,6 +12,7 @@ from app.modules.planner.contracts import Interval, PlanContext
 from app.modules.planner.time_grid import PlannerTimeError, make_time_grid
 from app.modules.schedule.adapters import profile_snapshot, saved_slots, task_snapshot
 from app.modules.schedule.placement import (
+    external_placement_refusal,
     placement_error,
     require_movable_interval,
     selected_placement_refusals,
@@ -77,7 +78,9 @@ class TaskPlacementService:
             if task.is_pinned:
                 return TaskResponse.model_validate(task)
             now = to_utc(self.clock.now())
-            require_movable_interval(Interval(slot.start_at, slot.end_at), task.actual_start, now)
+            interval = Interval(slot.start_at, slot.end_at)
+            require_movable_interval(interval, task.actual_start, now)
+            await self._check_external_interval(user_id, task.planned_date, interval)
             task.is_pinned = True
             task.pinned_start = slot.start_at
             result, event = await self._save_change(
@@ -111,6 +114,9 @@ class TaskPlacementService:
                 and task.planned_date == body.planned_date
                 and (slot.start_at == body.start_at)
             ):
+                await self._check_external_interval(
+                    user_id, task.planned_date, Interval(slot.start_at, slot.end_at)
+                )
                 return TaskResponse.model_validate(task)
             previous = Interval(slot.start_at, slot.end_at) if slot is not None else None
             require_movable_interval(previous, task.actual_start, now)
@@ -258,13 +264,22 @@ class TaskPlacementService:
             )
         except AppError as exc:
             if exc.body.code in {"CONFLICT", "TASK_PLACEMENT_NOT_ALLOWED"}:
-                raise _move_error(
-                    str(exc.body.details.get("reason_code", "SCHEDULE_CONSTRAINT")),
+                raise AppError(
+                    409,
+                    "TASK_MOVE_NOT_ALLOWED",
                     exc.body.message,
+                    {"reason_code": "SCHEDULE_CONSTRAINT", **exc.body.details},
                 ) from exc
             raise
         await self.session.refresh(task)
         return TaskResponse.model_validate(task), event
+
+    async def _check_external_interval(self, user_id: UUID, day: date, interval: Interval) -> None:
+        profile = profile_snapshot(await self.scheduler.profiles.get_profile(user_id))
+        busy = await self.scheduler.external_busy_by_day(user_id, (day,), profile.timezone)
+        conflict = external_placement_refusal(busy[day], profile.timezone, interval)
+        if conflict is not None:
+            raise placement_error(conflict, "TASK_MOVE_NOT_ALLOWED")
 
     async def _validate(
         self,
@@ -301,7 +316,8 @@ class TaskPlacementService:
                 raise AppError(
                     409, "SCHEDULE_RESULT_INCOMPLETE", "Сохранённый результат расписания неполон"
                 )
-            return True
+            if not starting:
+                return True
         protected = task.actual_start is not None or any(
             slot.interval.start <= now < slot.interval.end for slot in own
         )
@@ -332,14 +348,11 @@ class TaskPlacementService:
         )
         tasks = (*(task_snapshot(row) for row in target_rows if row.id != task.id), selected)
         profile = profile_snapshot(await self.scheduler.profiles.get_profile(user_id))
-        busy = await self.scheduler.external_busy(user_id, (body.planned_date,), profile.timezone)
+        busy = await self.scheduler.external_busy_by_day(
+            user_id, (body.planned_date,), profile.timezone
+        )
         context = PlanContext(
-            profile,
-            body.planned_date,
-            now,
-            tasks,
-            "replan",
-            busy_intervals=busy.get(body.planned_date, ()),
+            profile, body.planned_date, now, tasks, "replan", busy_intervals=busy[body.planned_date]
         )
         try:
             bounds = make_time_grid(context).day_bounds
