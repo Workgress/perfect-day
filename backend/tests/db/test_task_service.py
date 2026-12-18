@@ -431,6 +431,6 @@ async def test_crud_does_not_modify_schedule(
         await service.delete(owner, task.id, 3)
     assert error.value.body.code == "TASK_COMPLETED_DELETE_FORBIDDEN"
     assert await snapshot() == before
-    await service.reopen(owner, task.id, 3)
-    await service.delete(owner, task.id, 4)
+    reopened = await service.reopen(owner, task.id, 3)
+    await service.delete(owner, task.id, reopened.version)
     assert await snapshot() == before

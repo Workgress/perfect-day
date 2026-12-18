@@ -34,18 +34,19 @@ async def test_move_forward_and_back_preserves_date_lock_and_updates_both_days(
         command(task, day=later, versions={DAY: 1, later: 0}).model_dump()
     )
     moved = await placement.move(owner, task.id, forward)
-    assert moved.planned_date == later and moved.is_pinned and moved.is_date_locked
+    assert moved.planned_date == later and not moved.is_pinned and moved.is_date_locked
     backward = TaskMoveRequest.model_validate(
         command(moved, day=earlier, versions={later: 1, earlier: 0}).model_dump()
     )
     returned = await placement.move(owner, task.id, backward)
-    assert returned.planned_date == earlier and returned.pinned_start == at(9, 7, day=earlier)
-    assert returned.is_date_locked and len(events) == 2
+    assert returned.planned_date == earlier and returned.pinned_start is None
+    assert returned.is_date_locked and not returned.is_pinned and len(events) == 2
     async with session.begin():
         plans = await placement.scheduler.repository.active(owner, (DAY, earlier, later))
         assert {day: plan.version for day, plan in plans.items()} == {DAY: 2, earlier: 1, later: 2}
         assert not any(slot.task_id == task.id for day in (DAY, later) for slot in plans[day].slots)
-        assert any(slot.task_id == task.id and slot.is_pinned for slot in plans[earlier].slots)
+        slot = next(slot for slot in plans[earlier].slots if slot.task_id == task.id)
+        assert slot.start_at == at(9, 7, day=earlier) and not slot.is_pinned
         stored = await session.get(Task, task.id)
         assert stored.moved_from_date is None
     before = await snapshot(session)
@@ -101,4 +102,4 @@ async def test_opposite_moves_share_locks_and_reject_stale_day_versions(
         assert {day: plan.version for day, plan in plans.items()} == {earlier: 2, later: 2}
         slots = [slot for plan in plans.values() for slot in plan.slots if slot.task_id is not None]
         assert len(slots) == 2 and len({slot.task_id for slot in slots}) == 2
-        assert sum(slot.is_pinned for slot in slots) == 1
+        assert not any(slot.is_pinned for slot in slots)

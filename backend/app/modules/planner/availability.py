@@ -10,6 +10,8 @@ from app.modules.planner.contracts import Interval
 def subtract_intervals(
     windows: tuple[Interval, ...], occupied: tuple[Interval, ...]
 ) -> tuple[Interval, ...]:
+    if not occupied:
+        return windows
     result = []
     ordered = sorted(occupied, key=lambda item: item.start)
     for window in windows:

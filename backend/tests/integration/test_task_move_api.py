@@ -6,6 +6,7 @@ import pytest
 from app.core.time import FrozenClock
 from app.modules.schedule.service import ScheduleService
 from app.modules.users.dependencies import get_clock
+from tests.integration.test_schedule_planning_api import call
 from tests.integration.test_schedule_read_api import (
     DAY,
     TARGET,
@@ -27,28 +28,49 @@ pytestmark = pytest.mark.docker
 
 
 @pytest.mark.parametrize("target", [DAY, TARGET])
-async def test_move_replaces_pin_saves_exact_time_and_repeats_without_writes(
-    schedule_api: TasksAPI, target
+@pytest.mark.parametrize("is_pinned", [False, True])
+async def test_move_preserves_pin_status_saves_exact_time_and_repeats_without_writes(
+    schedule_api: TasksAPI,
+    target,
+    is_pinned: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     api = schedule_api
-    task, version = await pinned(api)
+    if is_pinned:
+        task, _ = await pinned(api)
+    else:
+        task = await create_task(api, start_at=f"{DAY}T10:07:30+05:00", schedule_version=0)
+    resident = await create_task(
+        api,
+        start_at=f"{DAY}T14:00:00+05:00",
+        schedule_version=(await get_schedule(api)).json()["version"],
+    )
+    source_before = (await get_schedule(api)).json()
+
+    def forbid_replan(*args):
+        raise AssertionError("Moving one task must not replan the day")
+
+    monkeypatch.setattr("app.modules.schedule.service.replan_remaining_day", forbid_replan)
     request = await body(api, task, target)
     request["start_at"] = f"{target}T11:07:30+05:00"
     response = await api.request("POST", f"/{task['id']}/move", request)
     assert response.status_code == 200, response.text
     moved = response.json()
-    assert moved["is_pinned"] is True and moved["planned_date"] == target.isoformat()
-    assert moved["pinned_start"] == f"{target}T06:07:30Z"
+    assert moved["is_pinned"] is is_pinned and moved["planned_date"] == target.isoformat()
+    assert moved["pinned_start"] == (f"{target}T06:07:30Z" if is_pinned else None)
     assert (await api.request("GET", f"/{task['id']}")).json() == moved
     plan = (await get_schedule(api, target)).json()
     slot = next(slot for slot in plan["slots"] if slot["task_id"] == task["id"])
-    assert slot["is_pinned"] and slot["start_at"] == moved["pinned_start"]
+    assert slot["is_pinned"] is is_pinned and slot["start_at"] == f"{target}T06:07:30Z"
     assert datetime.fromisoformat(slot["end_at"]) - datetime.fromisoformat(
         slot["start_at"]
     ) == timedelta(minutes=30)
+    source = (await get_schedule(api)).json()
+    assert source["version"] == source_before["version"] + 1
+    unchanged = next(slot for slot in source["slots"] if slot["task_id"] == resident["id"])
+    assert unchanged["start_at"] == f"{DAY}T09:00:00Z"
+    assert (await api.request("GET", f"/{resident['id']}")).json() == resident
     if target != DAY:
-        source = (await get_schedule(api)).json()
-        assert source["version"] == version + 1
         assert not any(slot["task_id"] == task["id"] for slot in source["slots"])
     before = await snapshot(api)
     repeated = await api.request(
@@ -59,6 +81,54 @@ async def test_move_replaces_pin_saves_exact_time_and_repeats_without_writes(
     )
     assert repeated.status_code == 200 and repeated.json() == moved
     assert await snapshot(api) == before
+
+
+async def test_date_only_patch_removes_old_slot_and_keeps_other_intervals(
+    schedule_api: TasksAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = schedule_api
+    task = await create_task(api, start_at=f"{DAY}T10:00:00+05:00", schedule_version=0)
+    source_neighbor = await create_task(api, start_at=f"{DAY}T14:00:00+05:00", schedule_version=1)
+    target_neighbor = await create_task(
+        api, planned_date=str(TARGET), start_at=f"{TARGET}T14:00:00+05:00", schedule_version=0
+    )
+
+    def forbid_replan(*args):
+        raise AssertionError("A date-only edit must not replan either day")
+
+    monkeypatch.setattr("app.modules.schedule.service.replan_remaining_day", forbid_replan)
+    response = await api.request(
+        "PATCH", f"/{task['id']}", {"planned_date": str(TARGET), "version": task["version"]}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending" and response.json()["planned_date"] == str(TARGET)
+    for day, neighbor, version in ((DAY, source_neighbor, 3), (TARGET, target_neighbor, 2)):
+        plan = (await get_schedule(api, day)).json()
+        assert plan["version"] == version
+        slots = {slot["task_id"]: slot["start_at"] for slot in plan["slots"] if slot["task_id"]}
+        assert slots == {neighbor["id"]: f"{day}T09:00:00Z"}
+        expected_unscheduled = {task["id"]} if day == TARGET else set()
+        assert {item["task_id"] for item in plan["unscheduled"]} == expected_unscheduled
+
+
+async def test_explicit_replan_can_move_an_unpinned_slot_but_keeps_a_pin(
+    schedule_api: TasksAPI,
+) -> None:
+    api = schedule_api
+    fixed, version = await pinned(api)
+    selected = await create_task(api, start_at=f"{DAY}T16:07:30+05:00", schedule_version=version)
+    before = (await get_schedule(api)).json()
+    response = await call(
+        api, "POST", "replan", {"planned_date": str(DAY), "schedule_version": before["version"]}
+    )
+    assert response.status_code == 200, response.text
+    slots = {
+        slot["task_id"]: slot for slot in response.json()["schedule"]["slots"] if slot["task_id"]
+    }
+    assert slots[fixed["id"]]["start_at"] == fixed["pinned_start"]
+    assert slots[fixed["id"]]["is_pinned"] is True
+    assert slots[selected["id"]]["start_at"] != f"{DAY}T11:07:30Z"
+    assert slots[selected["id"]]["is_pinned"] is False
 
 
 async def test_move_of_unpinned_task_rejects_an_occupied_target_without_modifying_source(
@@ -167,10 +237,10 @@ async def test_move_rolls_back_task_and_both_plans_on_failure(
         monkeypatch.setattr(ScheduleService, "_save_plan", fail_after_target)
     else:
 
-        def fail_calculation(*args):
+        def fail_calculation(*args, **kwargs):
             raise RuntimeError("private calculation failure")
 
-        monkeypatch.setattr("app.modules.schedule.service.replan_remaining_day", fail_calculation)
+        monkeypatch.setattr("app.modules.schedule.service.plan_local_day", fail_calculation)
     before = await snapshot(api)
     response = await api.request("POST", f"/{task['id']}/move", request)
     assert response.status_code == (500 if failure == "storage" else 503)

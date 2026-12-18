@@ -10,6 +10,7 @@ from app.modules.schedule.models import ScheduleTrigger
 from app.modules.schedule.repository import ScheduleRepository
 from app.modules.schedule.service import ScheduleService
 from app.modules.tasks.models import Task, TaskStatus
+from app.modules.tasks.placement_schemas import TaskMoveRequest
 from app.modules.tasks.placement_service import TaskPlacementService
 from app.modules.users.models import User
 from tests.db.factories import make_task
@@ -21,14 +22,20 @@ from tests.db.test_task_schedule_updates import snapshot
 pytestmark = pytest.mark.docker
 
 
-async def test_unpin_frees_time_preserves_date_lock_and_repeats_without_writes(
+async def test_unpin_keeps_time_and_date_lock_and_repeats_without_writes(
     session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner, task, placement, events = await seed(session)
     pinned = await placement.pin(owner, task.id, command(task))
     async with session.begin():
         row = await session.get(Task, task.id)
         row.is_date_locked = True
+
+    def forbid_replan(*args):
+        raise AssertionError("Unpinning a saved slot must not replan the day")
+
+    monkeypatch.setattr("app.modules.schedule.service.replan_remaining_day", forbid_replan)
     unpinned = await placement.unpin(owner, task.id, pinned.version, 2)
     assert unpinned.is_pinned is False and unpinned.pinned_start is None
     assert unpinned.is_date_locked is True and unpinned.actual_start is None
@@ -38,7 +45,7 @@ async def test_unpin_frees_time_preserves_date_lock_and_repeats_without_writes(
         plan = (await placement.scheduler.repository.active(owner, (DAY,)))[DAY]
         slot = next(slot for slot in plan.slots if slot.task_id == task.id)
         assert plan.version == 3 and slot.is_pinned is False
-        assert slot.start_at != pinned.pinned_start and slot.start_at.minute % 15 == 0
+        assert slot.start_at == pinned.pinned_start
     before = await snapshot(session)
     repeated = await placement.unpin(owner, task.id, unpinned.version, 3)
     assert repeated == unpinned and await snapshot(session) == before and len(events) == 2
@@ -101,33 +108,22 @@ async def test_unpin_keeps_protected_interval_status_and_actual_times(
     assert len(events) == 2
 
 
-@pytest.mark.parametrize("failure", ["save", "plan", "calculation"])
+@pytest.mark.parametrize("failure", ["save", "plan"])
 async def test_unpin_rolls_back_task_plan_receipts_and_event_on_failure(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     owner, task, placement, events = await seed(session)
     pinned = await placement.pin(owner, task.id, command(task))
     before = await snapshot(session)
-    if failure == "calculation":
+    original = placement.repository.save if failure == "save" else placement.scheduler._save_plan
 
-        def fail_calculation(*args):
-            raise RuntimeError("calculation failure")
+    async def fail_storage(*args):
+        await original(*args)
+        raise RuntimeError("storage failure")
 
-        monkeypatch.setattr("app.modules.schedule.service.replan_remaining_day", fail_calculation)
-        expected = AppError
-    else:
-        original = (
-            placement.repository.save if failure == "save" else placement.scheduler._save_plan
-        )
-
-        async def fail_storage(*args):
-            await original(*args)
-            raise RuntimeError("storage failure")
-
-        target = placement.repository if failure == "save" else placement.scheduler
-        monkeypatch.setattr(target, "save" if failure == "save" else "_save_plan", fail_storage)
-        expected = RuntimeError
-    with pytest.raises(expected):
+    target = placement.repository if failure == "save" else placement.scheduler
+    monkeypatch.setattr(target, "save" if failure == "save" else "_save_plan", fail_storage)
+    with pytest.raises(RuntimeError, match="storage failure"):
         await placement.unpin(owner, task.id, pinned.version, 2)
     assert len(events) == 1 and await snapshot(session) == before
 
@@ -143,14 +139,16 @@ async def test_unpin_normalizes_a_leftover_start_without_pin_flag(session: Async
     assert result.version == pinned.version + 1
 
 
-async def test_concurrent_unpin_and_repin_of_one_version_have_one_winner(
+async def test_concurrent_unpin_and_move_of_one_version_have_one_winner(
     engine: AsyncEngine, committed_owner: UUID
 ) -> None:
     async with AsyncSession(engine, expire_on_commit=False) as session:
         user = await session.get(User, committed_owner)
         task = await make_task(session, user, planned_date=DAY, type="routine", duration_min=30)
         await ScheduleService(session, CLOCK).replan(committed_owner, DAY, ScheduleTrigger.INITIAL)
-        request, task_id = command(task), task.id
+        plan = (await ScheduleRepository(session).active(committed_owner, (DAY,)))[DAY]
+        start = next(slot.start_at for slot in plan.slots if slot.task_id == task.id)
+        request, task_id = command(task, start=start), task.id
         await session.commit()
         pinned = await TaskPlacementService(session, CLOCK, ScheduleService(session, CLOCK)).pin(
             committed_owner, task_id, request
@@ -161,8 +159,15 @@ async def test_concurrent_unpin_and_repin_of_one_version_have_one_winner(
             service = TaskPlacementService(session, CLOCK, ScheduleService(session, CLOCK))
             if unpin:
                 return await service.unpin(committed_owner, task_id, pinned.version, 2)
-            return await service.pin(
-                committed_owner, task_id, command(pinned, start=at(10), versions={DAY: 2})
+            return await service.move(
+                committed_owner,
+                task_id,
+                TaskMoveRequest(
+                    planned_date=DAY,
+                    start_at=at(10),
+                    version=pinned.version,
+                    schedule_versions={DAY: 2},
+                ),
             )
 
     results = await asyncio.wait_for(

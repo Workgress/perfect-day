@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+from app.core.errors import AppError
 from app.core.time import parse_timezone
 from app.modules.planner.constraints import check_placement, overlaps, placement_checker
 from app.modules.planner.contracts import Interval, PlanContext, PlanSlot, PlanTask
@@ -30,6 +31,36 @@ class PlacementRejection:
     code: str
     message: str
     conflict: PlanSlot | None = None
+    external_interval: Interval | None = None
+
+
+def external_placement_refusal(
+    busy_intervals: tuple[Interval, ...], timezone: str, candidate: Interval
+) -> PlacementRejection | None:
+    busy = next((item for item in busy_intervals if overlaps(candidate, item)), None)
+    if busy is None:
+        return None
+    zone = parse_timezone(timezone)
+    start, end = busy.start.astimezone(zone), busy.end.astimezone(zone)
+    clock_format = "%H:%M %z" if start.date() == end.date() else "%d.%m.%Y %H:%M %z"
+    return PlacementRejection(
+        "EXTERNAL_INTERVAL_OCCUPIED",
+        "Интервал занят импортированным событием "
+        f"с {start:{clock_format}} до {end:{clock_format}}.",
+        external_interval=busy,
+    )
+
+
+def require_movable_interval(
+    interval: Interval | None, actual_start: datetime | None, now: datetime
+) -> None:
+    if actual_start is not None or (interval is not None and interval.start <= now < interval.end):
+        reason = "TASK_STARTED"
+    elif interval is not None and interval.end <= now:
+        reason = "TASK_ALREADY_RESERVED"
+    else:
+        return
+    raise placement_error(PlacementRejection(reason, MESSAGES[reason]), "TASK_MOVE_NOT_ALLOWED")
 
 
 def selected_placement_refusals(
@@ -54,20 +85,11 @@ def selected_placement_refusals(
         return (
             PlacementRejection(code="DURATION_MISMATCH", message=MESSAGES["DURATION_MISMATCH"]),
         )
-    busy = next((busy for busy in context.busy_intervals if overlaps(busy, interval)), None)
-    if busy is not None:
-        tz = parse_timezone(context.profile.timezone)
-        start, end = busy.start.astimezone(tz), busy.end.astimezone(tz)
-        clock_format = "%H:%M %z" if start.date() == end.date() else "%d.%m.%Y %H:%M %z"
-        return (
-            PlacementRejection(
-                code="EXTERNAL_INTERVAL_OCCUPIED",
-                message=(
-                    "Интервал занят импортированным событием "
-                    f"с {start:{clock_format}} до {end:{clock_format}}."
-                ),
-            ),
-        )
+    external_conflict = external_placement_refusal(
+        context.busy_intervals, context.profile.timezone, interval
+    )
+    if external_conflict is not None:
+        return (external_conflict,)
     known = {item.ref: item for item in context.tasks}
     by_task = {slot.task: slot for slot in preserved if slot.task is not None}
     occupied = tuple(
@@ -129,17 +151,30 @@ def selected_placement_refusals(
         codes = check_placement(
             prepared, selected, interval, placed_slots=movable, allow_existing_busy_conflicts=True
         ).reasons
-    tz = parse_timezone(context.profile.timezone)
+    return placement_refusals(context, interval, codes, (*prepared.slots, *movable))
+
+
+def placement_refusals(
+    context: PlanContext,
+    interval: Interval,
+    codes: tuple[str, ...],
+    occupied: tuple[PlanSlot, ...],
+) -> tuple[PlacementRejection, ...]:
     refusals = []
     for code in codes:
+        if code == "EXTERNAL_INTERVAL_OCCUPIED":
+            external_conflict = external_placement_refusal(
+                context.busy_intervals, context.profile.timezone, interval
+            )
+            if external_conflict is not None:
+                refusals.append(external_conflict)
+                continue
         message = MESSAGES.get(code, "Размещение нарушает ограничения расписания.")
         conflict = None
         if code == "INTERVAL_OCCUPIED":
-            conflict = next(
-                (slot for slot in (*prepared.slots, *movable) if overlaps(slot.interval, interval)),
-                None,
-            )
+            conflict = next((slot for slot in occupied if overlaps(slot.interval, interval)), None)
             if conflict is not None:
+                tz = parse_timezone(context.profile.timezone)
                 start, end = (
                     conflict.interval.start.astimezone(tz),
                     conflict.interval.end.astimezone(tz),
@@ -159,6 +194,27 @@ def selected_placement_refusals(
             )
         )
     return tuple(refusals)
+
+
+def placement_error(refusal: PlacementRejection, error_code: str) -> AppError:
+    conflict = refusal.conflict
+    interval = conflict.interval if conflict is not None else refusal.external_interval
+    if refusal.code not in {"INTERVAL_OCCUPIED", "EXTERNAL_INTERVAL_OCCUPIED"} or interval is None:
+        return AppError(409, error_code, refusal.message, {"reason_code": refusal.code})
+    return AppError(
+        409,
+        "INTERVAL_OCCUPIED" if conflict is not None else error_code,
+        refusal.message,
+        {
+            "reason_code": refusal.code,
+            "start_at": interval.start.isoformat().replace("+00:00", "Z"),
+            "end_at": interval.end.isoformat().replace("+00:00", "Z"),
+            "kind": conflict.kind if conflict is not None else "external_event",
+            "conflicting_task_id": str(conflict.task.task_id)
+            if conflict and conflict.task
+            else None,
+        },
+    )
 
 
 def check_selected_placement(

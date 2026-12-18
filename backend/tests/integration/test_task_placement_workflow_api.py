@@ -32,7 +32,7 @@ async def test_public_placement_workflow_keeps_versions_dates_and_actual_start_c
     api = schedule_api
     now = datetime(DAY.year, DAY.month, DAY.day, 5, 7, 13, 123456, tzinfo=UTC)
     api.auth.app.dependency_overrides[get_clock] = lambda: FrozenClock(now)
-    task = await create_task(api)
+    task = await create_task(api, start_at=f"{DAY}T11:07:30+05:00", schedule_version=0)
     path = f"/{task['id']}"
     response = await api.request(
         "PUT",
@@ -43,7 +43,6 @@ async def test_public_placement_workflow_keeps_versions_dates_and_actual_start_c
     task = response.json()
     assert task["is_date_locked"] and not task["is_pinned"]
     request = await placement_body(api, task)
-    request["start_at"] = f"{DAY}T11:07:30+05:00"
     response = await api.request("POST", f"{path}/pin", request)
     assert response.status_code == 200, response.text
     task = response.json()

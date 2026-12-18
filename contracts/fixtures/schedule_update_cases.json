@@ -16,10 +16,10 @@
       ]
     },
     {
-      "id": "dove_cross_day_move",
+      "id": "dove_cross_day_patch_without_time",
       "actions": [
         {"operation": "create", "task": "a", "body": {"type": "routine", "duration_min": 30}, "expected": {"statuses": {"a": "scheduled"}}},
-        {"operation": "patch", "task": "a", "body": {"planned_date": "2026-11-15"}, "expected": {"dates": {"a": "2026-11-15"}, "schedule_dates": ["2026-11-14", "2026-11-15"], "unscheduled": []}}
+        {"operation": "patch", "task": "a", "body": {"planned_date": "2026-11-15"}, "expected": {"dates": {"a": "2026-11-15"}, "schedule_dates": ["2026-11-14", "2026-11-15"], "statuses": {"a": "pending"}, "unscheduled": ["a"], "absent": ["a"]}}
       ]
     },
     {

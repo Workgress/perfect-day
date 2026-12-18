@@ -5,9 +5,17 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.modules.planner.contracts import PlanResult, TaskRef
+from app.modules.calendar_integrations.repository import CalendarRepository
+from app.modules.imported_events.repository import ImportedEventRepository
+from app.modules.planner.contracts import Interval, PlanResult, TaskRef
 from app.modules.schedule.calendar_schemas import CalendarPeriodQuery
 from app.modules.schedule.explanations import schedule_explanations
+from app.modules.schedule.external import (
+    DayEvent,
+    external_events_by_day,
+    imported_busy_by_day,
+    read_external_events,
+)
 from app.modules.schedule.models import Schedule
 from app.modules.schedule.planning_schemas import (
     ScheduleExplanations,
@@ -39,6 +47,35 @@ class ScheduleReader:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.repository = ScheduleRepository(session)
+        self.calendars = CalendarRepository(session)
+        self.imported_events = ImportedEventRepository(session)
+
+    async def get_period_events(
+        self, user_id: UUID, days: tuple[SchedulePeriodReadDay, ...], profile_timezone: str
+    ) -> dict[date, tuple[DayEvent, ...]]:
+        return await external_events_by_day(
+            self.calendars,
+            user_id,
+            {day.date: day.schedule.timezone if day.schedule else profile_timezone for day in days},
+        )
+
+    async def get_period_busy(
+        self, user_id: UUID, days: tuple[SchedulePeriodReadDay, ...], profile_timezone: str
+    ) -> dict[date, tuple[Interval, ...]]:
+        return await imported_busy_by_day(
+            self.imported_events,
+            user_id,
+            {day.date: day.schedule.timezone if day.schedule else profile_timezone for day in days},
+        )
+
+    async def _with_external_events(
+        self, user_id: UUID, result: ScheduleReadResult
+    ) -> ScheduleReadResult:
+        day = result.planned_date
+        events = await external_events_by_day(self.calendars, user_id, {day: result.timezone})
+        return result.model_copy(
+            update={"external_events": read_external_events(events.get(day, ()), result)}
+        )
 
     async def get_period(
         self, user_id: UUID, query: CalendarPeriodQuery
@@ -97,7 +134,7 @@ class ScheduleReader:
         try:
             explanations = schedule_explanations(plan)
             return SchedulePlanningDetails(
-                schedule=self._read_schedule(row, plan),
+                schedule=await self._with_external_events(user_id, self._read_schedule(row, plan)),
                 recommendations=tuple(
                     TaskMoveRecommendation(
                         task_id=_task_id(item.task),
@@ -156,7 +193,7 @@ class ScheduleReader:
         plan = await self.repository.result(user_id, row.id)
         if plan is None:
             return None
-        return self._read_schedule(row, plan)
+        return await self._with_external_events(user_id, self._read_schedule(row, plan))
 
     def _read_schedule(self, row: Schedule, plan: PlanResult) -> ScheduleReadResult:
         completed = {

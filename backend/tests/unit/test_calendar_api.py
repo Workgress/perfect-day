@@ -24,6 +24,8 @@ async def calendar_api(read_api: ReadAPI) -> AsyncIterator[ReadAPI]:
         onboarding_completed_at=datetime(2026, 12, 2, tzinfo=UTC),
     )
     read_api.reader.get_period = AsyncMock()
+    read_api.reader.get_period_events = AsyncMock(return_value={})
+    read_api.reader.get_period_busy = AsyncMock(return_value={})
     yield read_api
 
 

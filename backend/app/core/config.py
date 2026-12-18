@@ -1,6 +1,7 @@
 from enum import StrEnum
 from functools import lru_cache
 
+from cryptography.fernet import Fernet
 from pydantic import AnyHttpUrl, EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -41,9 +42,13 @@ class Settings(BaseSettings):
     google_oauth_client_id: str = ""
     google_oauth_client_secret: SecretStr = SecretStr("")
     google_oauth_redirect_uri: AnyHttpUrl | None = None
+    google_calendar_oauth_client_id: str = ""
+    google_calendar_oauth_client_secret: SecretStr = SecretStr("")
+    google_calendar_oauth_redirect_uri: AnyHttpUrl | None = None
     yandex_oauth_client_id: str = ""
     yandex_oauth_client_secret: SecretStr = SecretStr("")
     yandex_oauth_redirect_uri: AnyHttpUrl | None = None
+    calendar_credentials_key: SecretStr | None = None
     smtp_host: str = "localhost"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_from: EmailStr = "noreply@example.com"
@@ -52,14 +57,19 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_ssl_tls: bool = False
 
-    @field_validator("google_oauth_redirect_uri", "yandex_oauth_redirect_uri", mode="before")
+    @field_validator(
+        "google_oauth_redirect_uri",
+        "yandex_oauth_redirect_uri",
+        "google_calendar_oauth_redirect_uri",
+        mode="before",
+    )
     @classmethod
     def empty_oauth_uri(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def validate_oauth_clients(self) -> "Settings":
-        for provider in ("google", "yandex"):
+        for provider in ("google", "yandex", "google_calendar"):
             client_id = getattr(self, f"{provider}_oauth_client_id")
             secret = getattr(self, f"{provider}_oauth_client_secret").get_secret_value()
             uri = getattr(self, f"{provider}_oauth_redirect_uri")
@@ -74,10 +84,20 @@ class Settings(BaseSettings):
                     raise ValueError("OAuth redirect URI требует HTTPS")
         return self
 
-    @field_validator("jwt_secret", mode="before")
+    @field_validator("jwt_secret", "calendar_credentials_key", mode="before")
     @classmethod
-    def empty_jwt_secret(cls, value: object) -> object:
+    def empty_secret(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("calendar_credentials_key")
+    @classmethod
+    def validate_calendar_credentials_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            try:
+                Fernet(value.get_secret_value())
+            except ValueError:
+                raise ValueError("CALENDAR_CREDENTIALS_KEY должен быть ключом Fernet") from None
+        return value
 
     @model_validator(mode="after")
     def require_deployed_jwt_secret(self) -> "Settings":

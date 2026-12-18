@@ -24,14 +24,23 @@ def content() -> bytes:
                     "saved planned_date, inclusive from/to, ascending, maximum 42 days"
                 ),
                 "timezone": "current profile timezone; saved versions retain their own timezone",
-                "missing_day": "status=missing, no generation, null occupancy and details, not 404",
+                "missing_day": (
+                    "status=missing (HTTP 200), no generation, null occupancy, schedule and "
+                    "free windows; full detail may include external events"
+                ),
                 "empty_plan": "status=saved, normal system intervals and calculated occupancy",
                 "read_only": "never generate, replan, or change saved versions",
-                "consistency": "profile and plans share a repeatable-read read-only transaction",
+                "consistency": (
+                    "profile, plans and external events share a repeatable-read "
+                    "read-only transaction"
+                ),
                 "summary": "day references and occupancy, without slots or free windows",
-                "full": "summary plus existing day read model and free windows",
+                "full": "summary plus day read model, free windows and optional external events",
                 "intervals": "UTC half-open intervals; actual elapsed time including DST",
-                "occupancy": "union of task intervals clipped to available working intervals",
+                "occupancy": (
+                    "union of task and busy external event intervals clipped to available "
+                    "working intervals"
+                ),
                 "availability_basis": (
                     "current profile work days, work/wake/sleep times and lunch in saved timezone; "
                     "saved lunch/break/rest slots also block availability"
@@ -43,7 +52,10 @@ def content() -> bytes:
                     "floor daily capacity and free elapsed minutes after summing intervals; "
                     "busy=capacity-free; exact timestamps retained in free_windows"
                 ),
-                "free_windows": "available intervals minus task union, sorted and merged",
+                "free_windows": (
+                    "available intervals minus the union of tasks and busy external events, "
+                    "sorted and merged"
+                ),
                 "period_totals": (
                     "sum saved days only; missing_days explicitly marks incomplete data"
                 ),

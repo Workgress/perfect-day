@@ -184,7 +184,7 @@ def adapt_previous_timezone(
     )
 
 
-def _with_lunch(
+def with_profile_lunch(
     context: PlanContext, grid: TimeGrid, preserved: tuple[PlanSlot, ...]
 ) -> tuple[PlanSlot, ...]:
     if not context.include_profile_lunch:
@@ -286,7 +286,7 @@ def replan_remaining_day(
     grid = make_time_grid(context)
     _validate_previous(previous, grid)
     _validate_pin_history(context, previous)
-    preserved = _with_lunch(context, grid, preserve_reservations(context, previous))
+    preserved = with_profile_lunch(context, grid, preserve_reservations(context, previous))
     prepared = replace(context, fixed_slots=preserved, include_profile_lunch=False)
     plan = build_schedule(prepared)
     return ReplanResult(plan, _changes(context, original, plan))

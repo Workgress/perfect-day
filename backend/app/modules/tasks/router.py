@@ -38,7 +38,18 @@ Tasks = Annotated[TaskService, Depends(get_task_service)]
 Placement = Annotated[TaskPlacementService, Depends(get_task_placement_service)]
 
 
-@router.post("", status_code=201, response_model=TaskResponse, summary="Создать задачу")
+@router.post(
+    "",
+    status_code=201,
+    response_model=TaskResponse,
+    summary="Создать задачу без перераспределения расписания",
+    description=(
+        "Передайте start_at с явным UTC-смещением и schedule_version вместе, "
+        "чтобы сохранить выбранное время без закрепления. Версия 0 означает отсутствие плана. "
+        "Без этих полей сервер подбирает окно только для новой задачи в выбранный день. "
+        "Существующие задачи сохраняют время. Ошибка откатывает задачу и план."
+    ),
+)
 async def create_task(body: TaskCreate, user: CurrentUser, service: Tasks) -> TaskResponse:
     return await service.create(user.id, body)
 
@@ -60,18 +71,16 @@ async def get_task(task_id: UUID, user: CurrentUser, service: Tasks) -> TaskResp
 @router.post(
     "/{task_id}/pin",
     response_model=TaskResponse,
-    summary="Закрепить задачу на выбранных дате и времени",
+    summary="Закрепить сохранённое время задачи",
     description=(
-        "Принимает версию задачи и schedule_versions исходного и целевого дней. "
-        "Версия 0 означает отсутствие плана. Дата локальная в поясе профиля. "
-        "start_at — ISO 8601 с UTC-смещением; конец вычисляет сервер. "
-        "Проверка интервала и сохранение задачи с пересчётом обоих дней атомарны. "
-        "Закреплённое будущее время можно заменить; занятое время и история не перемещаются. "
-        "Тот же pin с актуальными версиями не меняет задачу и план. "
+        "Принимает версию задачи и schedule_versions только её текущего дня. "
+        "planned_date и start_at должны совпадать с сохранёнными датой и началом. "
+        "Меняет признак закрепления задачи и слота в одной транзакции. "
+        "Повтор с актуальными версиями возвращает уже закреплённую задачу. "
         "Пересечение с импортированной занятостью — TASK_MOVE_NOT_ALLOWED "
         "с reason_code EXTERNAL_INTERVAL_OCCUPIED. "
         "Ошибки: 404 TASK_NOT_FOUND, 409 TASK_VERSION_CONFLICT, 409 SCHEDULE_VERSION_CONFLICT, "
-        "409 TASK_STATUS_CONFLICT, 409 INTERVAL_OCCUPIED, 409 TASK_MOVE_NOT_ALLOWED, "
+        "409 TASK_STATUS_CONFLICT, 409 TASK_PIN_NOT_ALLOWED, 409 TASK_MOVE_NOT_ALLOWED, "
         "409 ONBOARDING_REQUIRED, 409 PROFILE_INCOMPLETE, 409 SCHEDULE_RESULT_INCOMPLETE, "
         "422 VALIDATION_ERROR, 503 PLANNER_UNAVAILABLE. Cache-Control: no-store."
     ),
@@ -85,18 +94,19 @@ async def pin_task(
 @router.post(
     "/{task_id}/move",
     response_model=TaskResponse,
-    summary="Переместить и закрепить задачу",
+    summary="Переместить задачу, сохранив статус закрепления",
     description=(
         "Общая операция для формы и перетаскивания: planned_date — локальная дата профиля, "
         "start_at — ISO 8601 с UTC-смещением. Конец вычисляется по длительности задачи. "
         "Обязательны version задачи и schedule_versions обоих затронутых дней; "
         "в пределах дня нужен один ключ, 0 означает отсутствие плана. "
-        "Перемещение закрепляет время; прежнее будущее закрепление можно заменить. "
+        "Перемещение сохраняет is_pinned. Для закреплённой задачи обновляется pinned_start. "
         "Фиксация даты сохраняется и не запрещает явный ручной перенос. "
         "Занятое время, начатые и исторические интервалы не перемещаются. "
+        "Задача и планы затронутых дней сохраняются атомарно. Время других задач сохраняется. "
         "Импортированная занятость проверяется заново: отказ — TASK_MOVE_NOT_ALLOWED "
         "с reason_code EXTERNAL_INTERVAL_OCCUPIED. "
-        "Изменение задачи и пересчёт обоих дней атомарны. Повтор с актуальными версиями "
+        "Повтор с актуальными версиями "
         "и тем же размещением не меняет задачу, расписания и версии. "
         "Ошибки: 404 TASK_NOT_FOUND, 409 TASK_VERSION_CONFLICT, 409 SCHEDULE_VERSION_CONFLICT, "
         "409 TASK_STATUS_CONFLICT, 409 INTERVAL_OCCUPIED, 409 TASK_MOVE_NOT_ALLOWED, "
@@ -163,13 +173,12 @@ async def start_task_now(
 @router.delete(
     "/{task_id}/pin",
     response_model=TaskResponse,
-    summary="Открепить задачу и пересчитать расписание",
+    summary="Открепить задачу, сохранив её время",
     description=(
         "Query version — версия задачи, schedule_version — версия плана текущей даты задачи. "
         "Версия плана 0 означает его отсутствие. Обе версии проверяются до любых изменений. "
-        "Снятие фиксации времени и пересчёт дня атомарны; дата задачи не меняется. "
-        "Фиксация даты и фактическое начало сохраняются, начатые и исторические интервалы "
-        "остаются на месте. Если фиксация уже снята, актуальные версии возвращают задачу "
+        "Флаги задачи и слота обновляются атомарно. Дата, время, фиксация даты и фактическое "
+        "начало сохраняются. Если фиксация уже снята, актуальные версии возвращают задачу "
         "без изменения времени, версий и расписания. Ответ — 200 TaskResponse. "
         "Ошибки: 404 TASK_NOT_FOUND, 409 TASK_VERSION_CONFLICT, 409 SCHEDULE_VERSION_CONFLICT, "
         "409 TASK_MOVE_NOT_ALLOWED, 409 ONBOARDING_REQUIRED, 409 PROFILE_INCOMPLETE, "
@@ -185,7 +194,15 @@ async def unpin_task(
     return await service.unpin(user.id, task_id, query.version, query.schedule_version)
 
 
-@router.patch("/{task_id}", response_model=TaskResponse, summary="Изменить задачу или дату")
+@router.patch(
+    "/{task_id}",
+    response_model=TaskResponse,
+    summary="Изменить задачу или дату",
+    description=(
+        "Изменение planned_date оставляет задачу без времени на новой дате. "
+        "Чтобы выбрать точное время переноса, используйте /move."
+    ),
+)
 async def patch_task(
     task_id: UUID, body: TaskPatch, user: CurrentUser, service: Tasks
 ) -> TaskResponse:

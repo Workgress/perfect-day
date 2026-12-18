@@ -50,7 +50,7 @@ async def active(session: AsyncSession, user_id: UUID) -> list[Schedule]:
         )
 
 
-async def test_creation_replans_and_returns_current_task_version(session: AsyncSession) -> None:
+async def test_creation_places_task_and_returns_current_task_version(session: AsyncSession) -> None:
     user_id, tasks = await service(session)
     created = await tasks.create(user_id, body())
     assert created.status == TaskStatus.SCHEDULED
@@ -199,17 +199,17 @@ async def test_failure_on_second_date_rolls_back_first_date_and_move(
     created = await tasks.create(user_id, body())
     scheduler = ScheduleService(session, CLOCK)
     tasks.coordinator = scheduler
-    replan = scheduler.replan
+    save_plan = scheduler._save_plan
     visited = []
 
     async def fail_second(*args: Any, **kwargs: Any) -> Any:
-        visited.append(args[1])
+        visited.append(args[1].day)
         if len(visited) == 2:
             raise RuntimeError("second date failure")
-        return await replan(*args, **kwargs)
+        return await save_plan(*args, **kwargs)
 
     before = await snapshot(session)
-    monkeypatch.setattr(scheduler, "replan", fail_second)
+    monkeypatch.setattr(scheduler, "_save_plan", fail_second)
     with pytest.raises(RuntimeError, match="second date failure"):
         await tasks.patch(
             user_id,
@@ -302,6 +302,9 @@ async def test_concurrent_event_replays_are_processed_once(
     async with AsyncSession(engine, expire_on_commit=False) as session:
         tasks = TaskService(session, CLOCK, coordinator=ScheduleService(session, CLOCK))
         created = await tasks.create(committed_owner, body())
+        changed = await TaskService(session, CLOCK).patch(
+            committed_owner, created.id, TaskPatch(version=created.version, priority="high")
+        )
     change = TaskChanged(
         committed_owner,
         created.id,
@@ -309,7 +312,7 @@ async def test_concurrent_event_replays_are_processed_once(
         frozenset({"priority"}),
         TARGET,
         TARGET,
-        created.version,
+        changed.version,
         CLOCK.now(),
     )
 
@@ -324,7 +327,7 @@ async def test_concurrent_event_replays_are_processed_once(
         assert len(plans) == 1 and plans[0].version == 2
 
 
-async def test_opposite_date_moves_do_not_deadlock_or_duplicate_tasks(
+async def test_opposite_date_patches_keep_both_tasks_pending_without_duplicate_slots(
     engine: AsyncEngine, committed_owner: UUID
 ) -> None:
     other_day = TARGET + timedelta(days=1)
@@ -351,6 +354,11 @@ async def test_opposite_date_moves_do_not_deadlock_or_duplicate_tasks(
     async with AsyncSession(engine, expire_on_commit=False) as session:
         plans = await active(session, committed_owner)
         assert [plan.date for plan in plans] == [TARGET, other_day]
+        tasks = TaskService(session, CLOCK)
+        first_after = await tasks.get(committed_owner, first.id)
+        second_after = await tasks.get(committed_owner, second.id)
+        assert first_after.planned_date == other_day and first_after.status == TaskStatus.PENDING
+        assert second_after.planned_date == TARGET and second_after.status == TaskStatus.PENDING
         async with session.begin():
             placements = list(
                 await session.execute(
@@ -363,8 +371,7 @@ async def test_opposite_date_moves_do_not_deadlock_or_duplicate_tasks(
                     )
                 )
             )
-            assert set(placements) == {(TARGET, second.id), (other_day, first.id)}
-            assert len(placements) == 2
+            assert placements == []
 
 
 async def test_foreign_task_event_cannot_change_schedules(session: AsyncSession) -> None:

@@ -36,6 +36,34 @@ def test_create_trims_title_and_sets_only_input_defaults(task_input: dict[str, A
     assert task.planned_date == date(2026, 11, 12)
 
 
+def test_create_normalizes_exact_start_and_accepts_zero_schedule_version(
+    task_input: dict[str, Any],
+) -> None:
+    task = TaskCreate.model_validate(
+        task_input | {"start_at": "2026-11-12T14:00:00+05:00", "schedule_version": 0}
+    )
+    assert task.start_at == datetime(2026, 11, 12, 9, tzinfo=UTC)
+    assert task.schedule_version == 0
+
+
+@pytest.mark.parametrize(
+    "placement",
+    [
+        {"start_at": "2026-11-12T14:00:00+05:00"},
+        {"schedule_version": 0},
+        {"start_at": None, "schedule_version": None},
+        {"start_at": "2026-11-12T14:00:00", "schedule_version": 0},
+        {"start_at": "2026-11-12T14:00:00+05:00", "schedule_version": -1},
+        {"start_at": "2026-11-12T14:00:00+05:00", "schedule_version": True},
+    ],
+)
+def test_create_rejects_invalid_exact_placement(
+    task_input: dict[str, Any], placement: dict[str, Any]
+) -> None:
+    with pytest.raises(ValidationError):
+        TaskCreate.model_validate(task_input | placement)
+
+
 @pytest.mark.parametrize("duration", [5, 480])
 def test_duration_bounds(task_input: dict[str, Any], duration: int) -> None:
     assert (

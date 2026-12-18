@@ -114,7 +114,8 @@ async def test_pin_move_unpin_start_replan_and_replayed_events_keep_a_consistent
         await tasks.patch(
             user_id, first.id, TaskPatch(version=current.version, planned_date=TARGET)
         )
-    assert error.value.body.code == "CONFLICT"
+    assert error.value.body.code == "TASK_MOVE_NOT_ALLOWED"
+    assert error.value.body.details["reason_code"] == "TASK_STARTED"
     assert await snapshot(session) == before
     moved = await tasks.patch(user_id, other.id, TaskPatch(version=moved.version, planned_date=DAY))
     async with session.begin():
@@ -265,7 +266,8 @@ async def test_start_transfer_and_replan_preserve_intervals_in_every_order(
                 interval.end,
             )
         assert by_id[starting_id].preservation == "started"
-        assert [item.task_id for item in target.placement_explanations] == [movable_id]
+        assert not target.placement_explanations
+        assert [item.task_id for item in target.unscheduled_explanations] == [movable_id]
         async with session.begin():
             versions = list(
                 await session.scalars(
@@ -318,7 +320,7 @@ async def test_concurrent_start_and_transfer_of_one_version_have_one_winner(
     assert sum(not isinstance(item, BaseException) for item in results) == 1
     async with AsyncSession(engine) as session, session.begin():
         task = await TaskRepository(session).get(owner, created.id)
-        assert task is not None and task.status == "scheduled"
+        assert task is not None
         placements = list(
             await session.execute(
                 select(Schedule.date, ScheduleSlot.start_at, ScheduleSlot.end_at)
@@ -330,12 +332,14 @@ async def test_concurrent_start_and_transfer_of_one_version_have_one_winner(
                 )
             )
         )
-        assert len(placements) == 1 and placements[0].date == task.planned_date
         if task.actual_start is not None:
+            assert task.status == "scheduled"
+            assert len(placements) == 1 and placements[0].date == task.planned_date
             assert task.actual_start == CLOCK.now() and task.planned_date == DAY
             assert (placements[0].start_at, placements[0].end_at) == (
                 original.start_at,
                 original.end_at,
             )
         else:
-            assert task.planned_date == TARGET
+            assert task.planned_date == TARGET and task.status == "pending"
+            assert not placements

@@ -23,7 +23,7 @@ from tests.db.test_task_schedule_updates import snapshot
 pytestmark = pytest.mark.docker
 
 
-@pytest.mark.parametrize("operation", ["check", "replan", "pin"])
+@pytest.mark.parametrize("operation", ["check", "replan", "move"])
 @pytest.mark.parametrize(
     "invalid_day, timezone, code",
     [
@@ -61,10 +61,10 @@ async def test_busy_day_boundary_errors_are_reported_as_validation_errors(
             async with session.begin():
                 await scheduler.replan(owner, invalid_day, ScheduleTrigger.MANUAL_EDIT)
         else:
-            await TaskPlacementService(session, clock, scheduler).pin(
+            await TaskPlacementService(session, clock, scheduler).move(
                 owner,
                 task_id,
-                TaskPinRequest(
+                TaskMoveRequest(
                     planned_date=invalid_day,
                     start_at=start,
                     version=version,
@@ -74,7 +74,7 @@ async def test_busy_day_boundary_errors_are_reported_as_validation_errors(
     assert error.value.code == code and error.value.field == "planned_date"
 
 
-async def test_manual_pin_can_use_free_time_when_another_old_placement_is_newly_busy(
+async def test_manual_move_and_pin_preserve_another_old_placement_that_is_newly_busy(
     session: AsyncSession,
 ) -> None:
     user = await setup_user(session, completed=True)
@@ -92,7 +92,7 @@ async def test_manual_pin_can_use_free_time_when_another_old_placement_is_newly_
             end_at=busy.end,
         )
     )
-    owner, task_id, version = user.id, selected.id, selected.version
+    owner, task_id, version, resident_id = user.id, selected.id, selected.version, resident.id
     await session.commit()
     clock = FrozenClock(at(7))
     scheduler = ScheduleService(session, clock)
@@ -108,34 +108,43 @@ async def test_manual_pin_can_use_free_time_when_another_old_placement_is_newly_
             ),
         )
         assert check.allowed
-    pinned = await TaskPlacementService(session, clock, scheduler).pin(
+    placement = TaskPlacementService(session, clock, scheduler)
+    moved = await placement.move(
         owner,
         task_id,
-        TaskPinRequest(
+        TaskMoveRequest(
             planned_date=DAY, start_at=at(10), version=version, schedule_versions={DAY: 1}
         ),
     )
+    assert not moved.is_pinned
+    pinned = await placement.pin(owner, task_id, command(moved, start=at(10), versions={DAY: 2}))
     assert pinned.is_pinned and pinned.pinned_start == at(10)
     async with session.begin():
         current = (await scheduler.repository.active(owner, (DAY,)))[DAY]
-        assert current.version == 2
-        assert all(
-            slot.end_at <= busy.start or slot.start_at >= busy.end
-            for slot in current.slots
-            if slot.task_id is not None
-        )
+        assert current.version == 3
+        retained = next(slot for slot in current.slots if slot.task_id == resident_id)
+        assert (retained.start_at, retained.end_at) == (busy.start, busy.end)
+        selected_slot = next(slot for slot in current.slots if slot.task_id == task_id)
+        assert (selected_slot.start_at, selected_slot.end_at) == (at(10), at(10, 30))
 
 
 @pytest.mark.parametrize("operation", ["pin", "move", "start_now"])
 async def test_save_rechecks_events_imported_after_successful_placement_check(
     session: AsyncSession, operation: str
 ) -> None:
-    user = await setup_user(session, completed=True)
-    task = await make_task(session, user, planned_date=DAY, type="routine", duration_min=30)
-    owner, task_id, version = user.id, task.id, task.version
-    await session.commit()
     start = at(9, 7)
-    clock = FrozenClock(start)
+    if operation == "pin":
+        owner, task, _, _ = await seed(session)
+        plan_version = 1
+        clock = FrozenClock(start - timedelta(minutes=1))
+    else:
+        user = await setup_user(session, completed=True)
+        task = await make_task(session, user, planned_date=DAY, type="routine", duration_min=30)
+        owner = user.id
+        await session.commit()
+        plan_version = 0
+        clock = FrozenClock(start)
+    task_id, version = task.id, task.version
     scheduler = ScheduleService(session, clock)
     check = PlacementCheckRequest(
         task_id=task_id,
@@ -170,7 +179,7 @@ async def test_save_rechecks_events_imported_after_successful_placement_check(
         events.append(event)
 
     placement = TaskPlacementService(session, clock, scheduler, notify)
-    body = {"version": version, "schedule_versions": {DAY: 0}}
+    body = {"version": version, "schedule_versions": {DAY: plan_version}}
     with pytest.raises(AppError) as error:
         if operation == "start_now":
             await placement.start_now(owner, task_id, TaskStartNowRequest(**body))
@@ -235,9 +244,8 @@ async def test_pin_accepts_touching_or_nonblocking_imported_events(
     assert len(events) == 1
 
 
-@pytest.mark.parametrize("operation", ["pin", "move"])
 async def test_manual_transfer_checks_busy_time_on_target_local_day(
-    session: AsyncSession, operation: str
+    session: AsyncSession,
 ) -> None:
     user = await setup_user(session, completed=True)
     profile = await session.get(UserProfile, user.id)
@@ -262,12 +270,11 @@ async def test_manual_transfer_checks_busy_time_on_target_local_day(
     clock = FrozenClock(at(7))
     placement = TaskPlacementService(session, clock, ScheduleService(session, clock))
     before = await snapshot(session)
-    request_type = TaskPinRequest if operation == "pin" else TaskMoveRequest
     with pytest.raises(AppError) as error:
-        await getattr(placement, operation)(
+        await placement.move(
             owner,
             task_id,
-            request_type(
+            TaskMoveRequest(
                 planned_date=target,
                 start_at=start,
                 version=version,

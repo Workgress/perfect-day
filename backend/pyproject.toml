@@ -19,11 +19,15 @@ dependencies = [
     "celery[redis]>=5.4",
     "numpy>=2.0,<3",
     "pyjwt[crypto]>=2.10,<3",
+    "cryptography>=50.0.2",
     "httpx>=0.28,<1",
     "pwdlib[argon2]>=0.3,<1",
     "fastapi-mail>=1.5,<2",
     "email-validator>=2.2,<3",
     "python-multipart>=0.0.20,<1",
+    "icalendar>=7,<8",
+    "recurring-ical-events>=3.9,<4",
+    "defusedxml>=0.7,<1",
 ]
 
 [dependency-groups]

@@ -25,7 +25,7 @@ pytestmark = pytest.mark.docker
 
 
 async def pinned(api: TasksAPI) -> tuple[dict, int]:
-    task = await create_task(api)
+    task = await create_task(api, start_at=f"{DAY}T10:07:30+05:00", schedule_version=0)
     response = await api.request("POST", f"/{task['id']}/pin", await pin_body(api, task))
     assert response.status_code == 200, response.text
     return response.json(), (await get_schedule(api)).json()["version"]
@@ -49,6 +49,7 @@ async def test_unpin_returns_task_keeps_it_readable_and_repeats_without_writes(
     plan = (await get_schedule(api)).json()
     slot = next(slot for slot in plan["slots"] if slot["task_id"] == task["id"])
     assert not slot["is_pinned"] and plan["version"] == version + 1
+    assert slot["start_at"] == task["pinned_start"]
     before = await snapshot(api)
     repeated = await api.request("DELETE", path(response.json(), plan["version"]))
     assert repeated.status_code == 200 and repeated.json() == response.json()
@@ -175,27 +176,19 @@ async def test_unpin_uses_existing_access_gates(schedule_api: TasksAPI, gate: st
     assert response.headers["cache-control"] == "no-store" and await snapshot(api) == before
 
 
-@pytest.mark.parametrize("failure", ["storage", "calculation"])
-async def test_unpin_http_rolls_back_failed_replan(
-    schedule_api: TasksAPI, monkeypatch: pytest.MonkeyPatch, failure: str
+async def test_unpin_http_rolls_back_failed_schedule_write(
+    schedule_api: TasksAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api = schedule_api
     task, version = await pinned(api)
     before = await snapshot(api)
-    if failure == "storage":
-        original = ScheduleService._save_plan
+    original = ScheduleService._save_plan
 
-        async def fail(self, *args):
-            await original(self, *args)
-            raise RuntimeError("private storage failure")
+    async def fail(self, *args):
+        await original(self, *args)
+        raise RuntimeError("private storage failure")
 
-        monkeypatch.setattr(ScheduleService, "_save_plan", fail)
-    else:
-
-        def fail_calculation(*args):
-            raise RuntimeError("private calculation failure")
-
-        monkeypatch.setattr("app.modules.schedule.service.replan_remaining_day", fail_calculation)
+    monkeypatch.setattr(ScheduleService, "_save_plan", fail)
     response = await api.request("DELETE", path(task, version))
-    assert response.status_code == (500 if failure == "storage" else 503)
+    assert response.status_code == 500
     assert "private" not in response.text and await snapshot(api) == before

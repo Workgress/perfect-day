@@ -4,6 +4,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 TaskOperation = Literal["created", "updated", "deleted", "completed", "skipped", "reopened"]
+TaskScheduleEdit = Literal["move", "date", "pin"]
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,14 @@ class TaskChangedHandler(Protocol):
 class TaskChangeCoordinator(Protocol):
     async def lock_user(self, user_id: UUID) -> None: ...
 
-    async def task_changed(self, event: TaskChanged) -> None: ...
+    async def task_changed(
+        self,
+        event: TaskChanged,
+        *,
+        start_at: datetime | None = None,
+        schedule_version: int | None = None,
+        schedule_edit: TaskScheduleEdit | None = None,
+    ) -> None: ...
 
 
 async def task_changed(event: TaskChanged) -> None:

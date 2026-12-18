@@ -2,8 +2,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, StrictBool
 
-from app.modules.schedule.planning_schemas import ScheduleVersion, ScheduleVersions
+from app.modules.schedule.planning_schemas import ScheduleVersions
 from app.modules.tasks.schemas import (
+    ScheduleVersion,
     TaskDate,
     TaskQuery,
     TaskTimestamp,

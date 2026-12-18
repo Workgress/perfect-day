@@ -29,13 +29,23 @@ pytestmark = pytest.mark.docker
 
 async def body(api: TasksAPI, task: dict, target: date = DAY) -> dict:
     versions = {}
+    start_at = f"{target}T10:07:30+05:00"
     for day in sorted({date.fromisoformat(task["planned_date"]), target}):
         plan = await get_schedule(api, day)
         assert plan.status_code in {200, 404}, plan.text
         versions[day.isoformat()] = plan.json()["version"] if plan.status_code == 200 else 0
+        if day == target and plan.status_code == 200:
+            start_at = next(
+                (
+                    slot["start_at"]
+                    for slot in plan.json()["slots"]
+                    if slot["task_id"] == task["id"]
+                ),
+                start_at,
+            )
     return {
         "planned_date": target.isoformat(),
-        "start_at": f"{target}T10:07:30+05:00",
+        "start_at": start_at,
         "version": task["version"],
         "schedule_versions": versions,
     }
@@ -45,7 +55,7 @@ async def test_pin_http_returns_saved_task_and_fixed_interval_without_rounding(
     schedule_api: TasksAPI,
 ) -> None:
     api = schedule_api
-    task = await create_task(api)
+    task = await create_task(api, start_at=f"{DAY}T10:07:30+05:00", schedule_version=0)
     request = await body(api, task)
     response = await api.request("POST", f"/{task['id']}/pin", request)
     assert response.status_code == 200, response.text
@@ -64,27 +74,33 @@ async def test_pin_http_returns_saved_task_and_fixed_interval_without_rounding(
     assert repeated.json() == response.json() and await snapshot(api) == before
 
 
-async def test_pin_http_can_create_first_plan_and_transfer_between_days(
+async def test_pin_requires_a_saved_slot_and_cannot_transfer_between_days(
     schedule_api: TasksAPI,
 ) -> None:
     api = schedule_api
     task_id = await seed_pending(api)
     task = (await api.request("GET", f"/{task_id}")).json()
-    pinned = await api.request("POST", f"/{task_id}/pin", await body(api, task))
+    request = await body(api, task)
+    before = await snapshot(api)
+    refused = await api.request("POST", f"/{task_id}/pin", request)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "TASK_PIN_NOT_ALLOWED"
+    assert refused.json()["error"]["details"]["reason_code"] == "PLACEMENT_REQUIRED"
+    assert await snapshot(api) == before
+    placed = await api.request("POST", f"/{task_id}/move", request)
+    assert placed.status_code == 200 and not placed.json()["is_pinned"]
+    pinned = await api.request("POST", f"/{task_id}/pin", await body(api, placed.json()))
     assert pinned.status_code == 200, pinned.text
-    original = (await get_schedule(api)).json()
-    transferred = await api.request(
-        "POST", f"/{task_id}/pin", await body(api, pinned.json(), TARGET)
-    )
-    assert transferred.status_code == 200, transferred.text
-    assert transferred.json()["planned_date"] == TARGET.isoformat()
-    source, target = (await get_schedule(api)).json(), (await get_schedule(api, TARGET)).json()
-    assert source["version"] == original["version"] + 1 and target["version"] == 1
-    assert not any(slot["task_id"] == task_id for slot in source["slots"])
-    assert any(slot["task_id"] == task_id and slot["is_pinned"] for slot in target["slots"])
+    before = await snapshot(api)
+    mismatch = (await body(api, pinned.json())) | {"planned_date": TARGET.isoformat()}
+    transferred = await api.request("POST", f"/{task_id}/pin", mismatch)
+    assert transferred.status_code == 409
+    assert transferred.json()["error"]["details"]["reason_code"] == "PLACEMENT_MISMATCH"
+    assert await snapshot(api) == before
 
 
-async def test_pin_reports_ordinary_task_conflict_and_does_not_save(schedule_api: TasksAPI) -> None:
+async def test_move_reports_ordinary_task_conflict_and_does_not_save(
+    schedule_api: TasksAPI,
+) -> None:
     api = schedule_api
     resident = await create_task(api)
     selected = await create_task(api)
@@ -93,7 +109,7 @@ async def test_pin_reports_ordinary_task_conflict_and_does_not_save(schedule_api
     request = await body(api, selected)
     request["start_at"] = occupied["start_at"]
     before = await snapshot(api)
-    response = await api.request("POST", f"/{selected['id']}/pin", request)
+    response = await api.request("POST", f"/{selected['id']}/move", request)
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "INTERVAL_OCCUPIED"
     assert response.json()["error"]["details"] == {
@@ -114,14 +130,14 @@ async def test_pin_reports_ordinary_task_conflict_and_does_not_save(schedule_api
         ("23:45:00", "TASK_MOVE_NOT_ALLOWED", "OUTSIDE_SELECTED_DATE"),
     ],
 )
-async def test_pin_reports_work_window_lunch_and_day_boundary(
+async def test_move_reports_work_window_lunch_and_day_boundary(
     schedule_api: TasksAPI, start: str, code: str, reason: str
 ) -> None:
     api = schedule_api
     task = await create_task(api)
     request = (await body(api, task)) | {"start_at": f"{DAY}T{start}+05:00"}
     before = await snapshot(api)
-    response = await api.request("POST", f"/{task['id']}/pin", request)
+    response = await api.request("POST", f"/{task['id']}/move", request)
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == code
     assert response.json()["error"]["details"]["reason_code"] == reason
@@ -131,29 +147,28 @@ async def test_pin_reports_work_window_lunch_and_day_boundary(
     assert await snapshot(api) == before
 
 
-async def test_pin_obeys_exact_deadline(schedule_api: TasksAPI) -> None:
+async def test_move_obeys_exact_deadline(schedule_api: TasksAPI) -> None:
     api = schedule_api
     task = await create_task(api, deadline=f"{DAY}T09:00:00+05:00")
     before = await snapshot(api)
-    response = await api.request("POST", f"/{task['id']}/pin", await body(api, task))
+    request = (await body(api, task)) | {"start_at": f"{DAY}T10:07:30+05:00"}
+    response = await api.request("POST", f"/{task['id']}/move", request)
     assert response.status_code == 409, response.text
     assert response.json()["error"]["details"]["reason_code"] == "DEADLINE_EXCEEDED"
     assert await snapshot(api) == before
 
 
-@pytest.mark.parametrize("stale", ["task", "source", "target"])
+@pytest.mark.parametrize("stale", ["task", "source"])
 async def test_pin_rejects_stale_versions_without_writes(
     schedule_api: TasksAPI, stale: str
 ) -> None:
     api = schedule_api
     task = await create_task(api)
-    request = await body(api, task, TARGET)
+    request = await body(api, task)
     if stale == "task":
         request["version"] = task["version"] - 1
-    elif stale == "source":
-        request["schedule_versions"][DAY.isoformat()] = 0
     else:
-        await create_task(api, planned_date=TARGET.isoformat())
+        request["schedule_versions"][DAY.isoformat()] = 0
     before = await snapshot(api)
     response = await api.request("POST", f"/{task['id']}/pin", request)
     assert response.status_code == 409, response.text
@@ -245,19 +260,17 @@ async def test_pin_rejects_invalid_body_without_changes(
     assert await snapshot(api) == before
 
 
-async def test_pin_http_rolls_back_both_days_on_target_storage_failure(
+async def test_pin_http_rolls_back_on_storage_failure(
     schedule_api: TasksAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api = schedule_api
     task = await create_task(api)
-    request = await body(api, task, TARGET)
+    request = await body(api, task)
     original = ScheduleService._save_plan
 
     async def fail_after_save(self, user_id, plan, trigger):
-        result = await original(self, user_id, plan, trigger)
-        if plan.day == TARGET:
-            raise RuntimeError("private storage failure")
-        return result
+        await original(self, user_id, plan, trigger)
+        raise RuntimeError("private storage failure")
 
     before = await snapshot(api)
     monkeypatch.setattr(ScheduleService, "_save_plan", fail_after_save)

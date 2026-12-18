@@ -5,7 +5,12 @@ from uuid import UUID
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from app.core.time import parse_timezone
-from app.modules.schedule.read_models import ReadModel, ReadTimestamp, ScheduleReadResult
+from app.modules.schedule.read_models import (
+    ExternalCalendarEvent,
+    ReadModel,
+    ReadTimestamp,
+    ScheduleReadResult,
+)
 from app.modules.tasks.schemas import TaskDate, TaskQuery
 
 MAX_CALENDAR_PERIOD_DAYS = 42
@@ -41,7 +46,7 @@ class CalendarOccupancy(ReadModel):
         description="Доступное время внутри рабочих окон, за вычетом сна, обеда и перерывов"
     )
     busy_min: CalendarMinutes = Field(
-        description="Длительность объединения интервалов задач внутри доступного времени"
+        description="Общая занятость задачами и внешними событиями в доступных интервалах"
     )
     free_min: CalendarMinutes = Field(description="capacity_min минус busy_min")
     load_factor: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None = Field(
@@ -96,6 +101,9 @@ class CalendarDaySummary(ReadModel):
 
 class CalendarDayDetails(CalendarDaySummary):
     schedule: ScheduleReadResult | None
+    external_events: tuple[ExternalCalendarEvent, ...] = Field(
+        default=(), exclude_if=lambda events: not events
+    )
     free_windows: tuple[CalendarInterval, ...] | None = Field(
         description="Упорядоченные непересекающиеся окна; null без плана, [] без свободного времени"
     )

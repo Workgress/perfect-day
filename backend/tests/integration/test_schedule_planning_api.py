@@ -338,6 +338,10 @@ async def test_saved_break_rules_control_generation_replan_and_manual_checks(
             is_pinned=True,
             pinned_start=pinned_start,
         )
+    initial = await call(
+        api, "POST", "replan", {"planned_date": DAY.isoformat(), "schedule_version": 0}
+    )
+    assert initial.status_code == 200, initial.text
     task = await create_task(api, duration_min=15)
     plan = (await get_schedule(api)).json()
     assert any(
@@ -412,6 +416,15 @@ async def test_details_exposes_unplaced_reason_and_non_executing_recommendation(
     api.auth.app.dependency_overrides[get_clock] = lambda: FrozenClock(late)
     task = await create_task(api)
     assert task["status"] == "pending" and task["planned_date"] == DAY.isoformat()
+    current = await get_schedule(api)
+    assert current.status_code == 200, current.text
+    replanned = await call(
+        api,
+        "POST",
+        "replan",
+        {"planned_date": DAY.isoformat(), "schedule_version": current.json()["version"]},
+    )
+    assert replanned.status_code == 200, replanned.text
     before = await snapshot(api)
     response = await call(api, "GET", f"details?date={DAY}")
     assert response.status_code == 200, response.text
