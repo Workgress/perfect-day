@@ -17,7 +17,7 @@ import {
 import { RecoveryDialog } from './RecoveryDialog'
 import { cooldownLabel, useAuthCooldown } from './useAuthCooldown'
 import styles from './AuthForm.module.css'
-import { startYandexLogin } from './oauth'
+import { startOAuthLogin, type LoginProvider } from './oauth'
 import { normalizeAuthError } from './auth'
 
 type Props = { mode: AuthMode; initialEmail: string; redirectTo: string; passwordReset?: boolean }
@@ -143,14 +143,14 @@ export function AuthForm({ mode, initialEmail, redirectTo, passwordReset }: Prop
     }
   }
 
-  const handleYandexLogin = async () => {
+  const handleOAuthLogin = async (provider: LoginProvider) => {
     if (pending || requestRef.current) return
     const controller = new AbortController()
     requestRef.current = controller
     setPending(true)
     setNotice(null)
     try {
-      const url = await startYandexLogin(controller.signal)
+      const url = await startOAuthLogin(provider, controller.signal)
       if (!controller.signal.aborted) window.location.assign(url)
     } catch (error) {
       if (!controller.signal.aborted)
@@ -172,8 +172,8 @@ export function AuthForm({ mode, initialEmail, redirectTo, passwordReset }: Prop
                 variant="secondary"
                 disabled={pending}
                 onClick={() =>
-                  provider === 'Яндекс ID'
-                    ? void handleYandexLogin()
+                  provider === 'Яндекс ID' || provider === 'VK ID'
+                    ? void handleOAuthLogin(provider === 'VK ID' ? 'vk' : 'yandex')
                     : setNotice({
                         text: `Вход через ${provider} пока недоступен. Используйте почту.`,
                         tone: 'info',

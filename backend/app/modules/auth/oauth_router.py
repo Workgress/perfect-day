@@ -70,7 +70,7 @@ def cookie_name(provider: OAuthProvider) -> str:
     "/{provider}/start",
     response_model=OAuthStartResponse,
     dependencies=[Depends(require_trusted_origin), Depends(limit_oauth)],
-    summary="Начать вход через Google или Яндекс",
+    summary="Начать вход через Google, Яндекс или VK ID",
 )
 async def start(
     provider: OAuthProvider,
@@ -146,15 +146,16 @@ async def callback(
     state: Annotated[str, Query(min_length=1, max_length=256)],
     code: Annotated[str | None, Query(min_length=1, max_length=4096)] = None,
     error: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
+    device_id: Annotated[str | None, Query(min_length=1, max_length=1024)] = None,
 ) -> RedirectResponse:
     client = OAuthClient.configured(provider, settings)
     if any(
         len(request.query_params.getlist(key)) != 1
-        for key in ("state", "code", "error")
+        for key in ("state", "code", "error", "device_id")
         if key in request.query_params
     ):
         raise store.invalid()
-    if (code is None) == (error is None):
+    if (code is None) == (error is None) or (provider == "vk" and code and not device_id):
         raise store.invalid()
     binding = request.cookies.get(cookie_name(provider))
     operation = await store.consume_state(provider, state, binding)
@@ -162,7 +163,9 @@ async def callback(
         raise provider_response_error(error)
     if code is None or binding is None:
         raise store.invalid()
-    identity = await client.identity(code, operation.verifier, operation.nonce, http)
+    identity = await client.identity(
+        code, operation.verifier, operation.nonce, http, state=state, device_id=device_id
+    )
     completion = await store.complete_code(provider, binding, identity, link=operation.link)
     purpose = "&purpose=link" if operation.link is not None else ""
     return RedirectResponse(

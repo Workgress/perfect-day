@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.modules.auth.oauth_errors import oauth_error, provider_response_error, provider_unavailable
 
-type OAuthProvider = Literal["google", "yandex"]
+type OAuthProvider = Literal["google", "yandex", "vk"]
 GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
@@ -44,9 +44,18 @@ class OAuthClient:
     @classmethod
     def configured(cls, provider: OAuthProvider, settings: Settings) -> "OAuthClient":
         client_id = getattr(settings, f"{provider}_oauth_client_id")
-        secret = getattr(settings, f"{provider}_oauth_client_secret").get_secret_value()
+        secret = (
+            ""
+            if provider == "vk"
+            else getattr(settings, f"{provider}_oauth_client_secret").get_secret_value()
+        )
         uri = getattr(settings, f"{provider}_oauth_redirect_uri")
-        if not client_id or not secret or uri is None or settings.jwt_secret is None:
+        if (
+            not client_id
+            or (provider != "vk" and not secret)
+            or uri is None
+            or settings.jwt_secret is None
+        ):
             raise AppError(503, "OAUTH_NOT_CONFIGURED", "Вход через провайдера не настроен")
         return cls(provider, client_id, secret, str(uri))
 
@@ -70,6 +79,9 @@ class OAuthClient:
             params.update(scope="openid email", nonce=nonce)
             if linking:
                 params["prompt"] = "select_account consent"
+        elif self.provider == "vk":
+            endpoint = "https://id.vk.ru/authorize"
+            params.update(scope="email", code_challenge_method="s256")
         else:
             endpoint = "https://oauth.yandex.ru/authorize"
             params["scope"] = "login:info login:email"
@@ -78,12 +90,23 @@ class OAuthClient:
         return f"{endpoint}?{urlencode(params)}"
 
     async def identity(
-        self, code: str, verifier: str, nonce: str, client: httpx.AsyncClient
+        self,
+        code: str,
+        verifier: str,
+        nonce: str,
+        client: httpx.AsyncClient,
+        *,
+        state: str = "",
+        device_id: str | None = None,
     ) -> OAuthIdentity:
         endpoint = (
             GOOGLE_TOKEN_URL if self.provider == "google" else "https://oauth.yandex.ru/token"
         )
         try:
+            if self.provider == "vk":
+                if not state or not device_id:
+                    raise oauth_error()
+                return await self._vk_identity(client, code, verifier, state, device_id)
             token = await self._json(
                 client,
                 "POST",
@@ -147,6 +170,43 @@ class OAuthClient:
         if response.status_code != 200:
             raise oauth_error()
         return body
+
+    async def _vk_identity(
+        self, client: httpx.AsyncClient, code: str, verifier: str, state: str, device_id: str
+    ) -> OAuthIdentity:
+        token = await self._json(
+            client,
+            "POST",
+            "https://id.vk.ru/oauth2/auth",
+            token_exchange=True,
+            data={
+                "grant_type": "authorization_code",
+                "client_id": self.client_id,
+                "redirect_uri": self.redirect_uri,
+                "code_verifier": verifier,
+                "code": code,
+                "state": state,
+                "device_id": device_id,
+            },
+        )
+        access = token.get("access_token")
+        if not isinstance(access, str) or not access or token.get("state") != state:
+            raise oauth_error()
+        info = await self._json(
+            client,
+            "POST",
+            "https://id.vk.ru/oauth2/user_info",
+            data={"client_id": self.client_id, "access_token": access},
+        )
+        user = info.get("user")
+        if not isinstance(user, dict):
+            raise oauth_error()
+        subject = str(user.get("user_id"))
+        if not subject.isascii() or not subject.isdecimal() or subject != str(token.get("user_id")):
+            raise oauth_error()
+        return OAuthIdentity(
+            subject=self._subject(subject), email=provider_email(user.get("email"))
+        )
 
     async def google_identity(
         self, token: dict[str, Any], nonce: str, client: httpx.AsyncClient

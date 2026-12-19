@@ -374,3 +374,82 @@ async def test_oauth_limits_and_infrastructure_fail_closed(auth_api: AuthAPI, fa
     assert "private details" not in response.text
     if failure == "rate-limit":
         assert int(response.headers["retry-after"]) > 0
+
+
+@pytest.mark.parametrize("failure", [None, "state", "subject"])
+async def test_vk_login(auth_api: AuthAPI, failure: str | None) -> None:
+    auth_api.settings.vk_oauth_client_id = "12345"
+    from pydantic import AnyHttpUrl
+
+    auth_api.settings.vk_oauth_redirect_uri = AnyHttpUrl(
+        "http://test/api/v1/auth/oauth/vk/callback"
+    )
+    subject = "123456789"
+    state, _, url = await begin(auth_api, "vk")
+    assert urlsplit(url).netloc == "id.vk.ru"
+    query = parse_qs(urlsplit(url).query)
+    assert query["scope"] == ["email"]
+    assert query["code_challenge_method"] == ["s256"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import base64
+        import hashlib
+
+        fields = parse_qs(request.content.decode())
+        assert fields["client_id"] == ["12345"]
+        assert "client_secret" not in fields
+        if request.url.path == "/oauth2/auth":
+            assert fields["state"] == [state] and fields["device_id"] == ["device"]
+            assert fields["code"] == ["vk-code"]
+            digest = hashlib.sha256(fields["code_verifier"][0].encode()).digest()
+            assert query["code_challenge"] == [
+                base64.urlsafe_b64encode(digest).decode().rstrip("=")
+            ]
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "vk-token",
+                    "user_id": int(subject),
+                    "state": "wrong" if failure == "state" else state,
+                },
+            )
+        assert request.url.path == "/oauth2/user_info"
+        assert fields["access_token"] == ["vk-token"]
+        return httpx.Response(
+            200,
+            json={
+                "user": {
+                    "user_id": "999" if failure == "subject" else subject,
+                    "email": auth_api.email,
+                }
+            },
+        )
+
+    async def dependency():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            yield client
+
+    auth_api.app.dependency_overrides[get_oauth_http_client] = dependency
+    path = "/api/v1/auth/oauth/vk/callback"
+    params = {"state": state, "code": "vk-code"}
+    assert (await auth_api.client.get(path, params=params)).status_code == 400
+    result = await auth_api.client.get(path, params={**params, "device_id": "device"})
+    if failure:
+        assert result.status_code == 400
+        assert "location" not in result.headers
+        return
+    code = completion_code(result)
+    login = await auth_api.client.post("/api/v1/auth/oauth/vk/complete", json={"code": code})
+    assert login.status_code == 200, login.text
+    user_id = decode_access_token(login.json()["access_token"], auth_api.settings).sub
+    async with auth_api.engine.connect() as connection:
+        assert (
+            await connection.scalar(
+                select(ExternalIdentity.user_id).where(
+                    ExternalIdentity.provider == "vk", ExternalIdentity.subject == subject
+                )
+            )
+            == user_id
+        )
+    assert not auth_api.publisher.attempts
+    assert (await auth_api.client.post("/api/v1/auth/refresh")).status_code == 200

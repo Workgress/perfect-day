@@ -17,7 +17,7 @@ class ExternalIdentity(UUIDPkMixin, Base):
     __tablename__ = "external_identities"
     __table_args__ = (
         UniqueConstraint("provider", "subject"),
-        CheckConstraint("provider IN ('google', 'yandex')", name="provider"),
+        CheckConstraint("provider IN ('google', 'yandex', 'vk')", name="provider"),
         CheckConstraint("length(subject) > 0", name="subject_not_empty"),
     )
 
