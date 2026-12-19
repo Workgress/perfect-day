@@ -17,6 +17,7 @@ export function requestTokens(
     | '/auth/login'
     | '/auth/verify-email'
     | '/auth/refresh'
+    | '/auth/oauth/google/complete'
     | '/auth/oauth/yandex/complete'
     | '/auth/oauth/vk/complete',
   body?: unknown,

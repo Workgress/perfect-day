@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { LoginMethods } from './LoginMethods'
 import { ThemeSwitcher } from '@/app/theme/ThemeSwitcher'
 import { getSettings, type SettingsDocument } from '@/shared/api/settings'
 import { apiError } from '@/shared/api/errors'
@@ -61,6 +62,7 @@ const SECTIONS = [
   { id: 'integrations', title: 'Интеграции', asset: 'nav-integrations' },
   { id: 'privacy', title: 'Конфиденциальность', asset: 'nav-privacy' },
   { id: 'account', title: 'Аккаунт', asset: 'nav-profile' },
+  { id: 'login', title: 'Способы входа', asset: 'nav-privacy' },
 ]
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const TIMES = Array.from({ length: 288 }, (_, index) => {
@@ -224,7 +226,16 @@ function SettingsForm({
   const { draft, update, errors } = form
   const [section, setSection] = useState('routine')
   useEffect(() => {
+    if (window.location.hash === '#settings-login')
+      window.document.getElementById('settings-login')?.scrollIntoView?.()
     const updateSection = () => {
+      if (
+        window.scrollY > 0 &&
+        window.scrollY + window.innerHeight >= window.document.documentElement.scrollHeight - 2
+      ) {
+        setSection('login')
+        return
+      }
       const active = SECTIONS.filter((item) => {
         const element = window.document.getElementById(`settings-${item.id}`)
         return element && element.getBoundingClientRect().top <= 100
@@ -314,321 +325,319 @@ function SettingsForm({
             </a>
           ))}
         </nav>
-        <form
-          className={styles.content}
-          aria-label="Настройки"
-          noValidate
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) form.save()
-          }}
-          onSubmit={(event) => {
-            event.preventDefault()
-            form.save()
-          }}
-        >
-          {form.error ? (
-            <div className={styles.saveError}>
-              <FormMessage>{form.error}</FormMessage>
-              <Button
-                variant="secondary"
-                size="s"
-                disabled={form.pending || Object.keys(errors).length > 0}
-                onClick={form.save}
-              >
-                Повторить сохранение
-              </Button>
-            </div>
-          ) : null}
-          <section
-            id="settings-routine"
-            className={styles.section}
-            aria-labelledby="settings-routine-title"
+        <div className={styles.content}>
+          <form
+            aria-label="Настройки"
+            noValidate
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) form.save()
+            }}
+            onSubmit={(event) => {
+              event.preventDefault()
+              form.save()
+            }}
           >
-            <div className={styles.sectionHeading}>
-              <h2 id="settings-routine-title">Режим дня</h2>
-              <p>Задачи распределяются только внутри рабочего окна</p>
-            </div>
-            <div className={styles.sectionHeading}>
-              <h3>Хронотип</h3>
-              <p>Сдвигает окна внутри дня: у совы они на 4 часа позже, чем у жаворонка</p>
-            </div>
-            <fieldset className={styles.chronotypes}>
-              <legend className="visually-hidden">Хронотип</legend>
-              {CHRONOTYPES.map((item) => (
-                <label key={item.value} className={styles.chronotype}>
-                  <input
-                    type="radio"
-                    name="chronotype"
-                    value={item.value}
-                    checked={draft.chronotype === item.value}
-                    onChange={() => update('chronotype', item.value)}
-                  />
-                  <span className={styles.chronotypeTop}>
-                    <Asset name={`chronotype-${item.asset}`} />
-                    <span className={styles.radio}>
-                      <Asset
-                        name={draft.chronotype === item.value ? 'radio-selected' : 'radio'}
-                        className={styles.radioShape}
-                      />
-                      {draft.chronotype === item.value ? (
-                        <Asset name="radio-dot" className={styles.radioDot} />
-                      ) : null}
-                    </span>
-                  </span>
-                  <span className={styles.chronotypeLabel}>{item.label}</span>
-                  <span className={styles.chronotypeDescription}>{item.description}</span>
-                  <span className={styles.badge}>Пик {item.peak}</span>
-                </label>
-              ))}
-            </fieldset>
-            {errors.chronotype ? <FormMessage>{errors.chronotype}</FormMessage> : null}
-            <p className={styles.chronotypeTest}>
-              <InfoIcon size={14} />
-              <span>Не уверены в своём хронотипе?</span>
-              <a
-                href="https://www.psychologies.ru/tests/test/744456/"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Пройти тест
-              </a>
-            </p>
-            <div className={`${styles.sectionHeading} ${styles.routineDivider}`}>
-              <h3>Сон и рабочие часы</h3>
-            </div>
-            <div className={styles.times}>
-              {timeField('sleep_time', 'Отбой')}
-              {timeField('wake_time', 'Подъём')}
-              {timeField('work_start', 'Начало работы')}
-              {timeField('work_end', 'Конец работы')}
-              <LunchField
-                start={draft.lunch_start}
-                duration={draft.lunch_duration_min}
-                startError={errors.lunch_start}
-                durationError={errors.lunch_duration_min}
-                onStartChange={(value) => update('lunch_start', value)}
-                onDurationChange={(value) => update('lunch_duration_min', value)}
-              />
-            </div>
-            {segments.length ? (
-              <div className={styles.dayPreview}>
-                <div className={styles.dayBar} aria-label="Распорядок суток">
-                  {segments.map((part) => (
-                    <span
-                      key={part.from}
-                      data-kind={part.kind}
-                      style={{ flexGrow: part.to - part.from }}
-                      title={`${part.label} · ${hours(part.to - part.from)}`}
-                    >
-                      {part.to - part.from >= 120
-                        ? `${part.label}${part.kind === 'work' ? ` · ${hours(part.to - part.from)}` : ''}`
-                        : ''}
-                    </span>
-                  ))}
-                </div>
-                <div className={styles.dayTicks} aria-hidden="true">
-                  {['00', '06', '12', '18', '24'].map((tick) => (
-                    <span key={tick}>{tick}</span>
-                  ))}
-                </div>
-                <p>
-                  Сон {hours(sleepMinutes)} ({draft.sleep_time}–{draft.wake_time}) · рабочее окно{' '}
-                  {hours(workMinutes)}
-                </p>
+            {form.error ? (
+              <div className={styles.saveError}>
+                <FormMessage>{form.error}</FormMessage>
+                <Button
+                  variant="secondary"
+                  size="s"
+                  disabled={form.pending || Object.keys(errors).length > 0}
+                  onClick={form.save}
+                >
+                  Повторить сохранение
+                </Button>
               </div>
             ) : null}
-            <fieldset className={styles.workDays}>
-              <legend>Рабочие дни</legend>
-              <div>
-                {DAYS.map((day, index) => (
-                  <label key={day} className={styles.dayChoice}>
+            <section
+              id="settings-routine"
+              className={styles.section}
+              aria-labelledby="settings-routine-title"
+            >
+              <div className={styles.sectionHeading}>
+                <h2 id="settings-routine-title">Режим дня</h2>
+                <p>Задачи распределяются только внутри рабочего окна</p>
+              </div>
+              <div className={styles.sectionHeading}>
+                <h3>Хронотип</h3>
+                <p>Сдвигает окна внутри дня: у совы они на 4 часа позже, чем у жаворонка</p>
+              </div>
+              <fieldset className={styles.chronotypes}>
+                <legend className="visually-hidden">Хронотип</legend>
+                {CHRONOTYPES.map((item) => (
+                  <label key={item.value} className={styles.chronotype}>
                     <input
-                      type="checkbox"
-                      checked={draft.work_days.includes(index + 1)}
-                      onChange={(event) =>
-                        update(
-                          'work_days',
-                          event.target.checked
-                            ? [...draft.work_days, index + 1].sort()
-                            : draft.work_days.filter((value) => value !== index + 1),
-                        )
-                      }
+                      type="radio"
+                      name="chronotype"
+                      value={item.value}
+                      checked={draft.chronotype === item.value}
+                      onChange={() => update('chronotype', item.value)}
                     />
-                    <span>{day}</span>
+                    <span className={styles.chronotypeTop}>
+                      <Asset name={`chronotype-${item.asset}`} />
+                      <span className={styles.radio}>
+                        <Asset
+                          name={draft.chronotype === item.value ? 'radio-selected' : 'radio'}
+                          className={styles.radioShape}
+                        />
+                        {draft.chronotype === item.value ? (
+                          <Asset name="radio-dot" className={styles.radioDot} />
+                        ) : null}
+                      </span>
+                    </span>
+                    <span className={styles.chronotypeLabel}>{item.label}</span>
+                    <span className={styles.chronotypeDescription}>{item.description}</span>
+                    <span className={styles.badge}>Пик {item.peak}</span>
                   </label>
                 ))}
+              </fieldset>
+              {errors.chronotype ? <FormMessage>{errors.chronotype}</FormMessage> : null}
+              <p className={styles.chronotypeTest}>
+                <InfoIcon size={14} />
+                <span>Не уверены в своём хронотипе?</span>
+                <a
+                  href="https://www.psychologies.ru/tests/test/744456/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Пройти тест
+                </a>
+              </p>
+              <div className={`${styles.sectionHeading} ${styles.routineDivider}`}>
+                <h3>Сон и рабочие часы</h3>
               </div>
-              {!draft.work_days.length ? (
-                <p className={styles.hint}>
-                  Рабочие дни отключены — задачи автоматически не распределяются.
-                </p>
+              <div className={styles.times}>
+                {timeField('sleep_time', 'Отбой')}
+                {timeField('wake_time', 'Подъём')}
+                {timeField('work_start', 'Начало работы')}
+                {timeField('work_end', 'Конец работы')}
+                <LunchField
+                  start={draft.lunch_start}
+                  duration={draft.lunch_duration_min}
+                  startError={errors.lunch_start}
+                  durationError={errors.lunch_duration_min}
+                  onStartChange={(value) => update('lunch_start', value)}
+                  onDurationChange={(value) => update('lunch_duration_min', value)}
+                />
+              </div>
+              {segments.length ? (
+                <div className={styles.dayPreview}>
+                  <div className={styles.dayBar} aria-label="Распорядок суток">
+                    {segments.map((part) => (
+                      <span
+                        key={part.from}
+                        data-kind={part.kind}
+                        style={{ flexGrow: part.to - part.from }}
+                        title={`${part.label} · ${hours(part.to - part.from)}`}
+                      >
+                        {part.to - part.from >= 120
+                          ? `${part.label}${part.kind === 'work' ? ` · ${hours(part.to - part.from)}` : ''}`
+                          : ''}
+                      </span>
+                    ))}
+                  </div>
+                  <div className={styles.dayTicks} aria-hidden="true">
+                    {['00', '06', '12', '18', '24'].map((tick) => (
+                      <span key={tick}>{tick}</span>
+                    ))}
+                  </div>
+                  <p>
+                    Сон {hours(sleepMinutes)} ({draft.sleep_time}–{draft.wake_time}) · рабочее окно{' '}
+                    {hours(workMinutes)}
+                  </p>
+                </div>
               ) : null}
-            </fieldset>
-          </section>
-          <section
-            id="settings-notifications"
-            className={styles.section}
-            aria-labelledby="settings-notifications-title"
-          >
-            <div className={styles.sectionHeading}>
-              <h2 id="settings-notifications-title">Уведомления</h2>
-            </div>
-            <NotificationSettingsRows
-              breakAfter={draft.short_break_after_min}
-              sleepTime={draft.sleep_time}
-              wakeTime={draft.wake_time}
-            />
-          </section>
-          <section
-            id="settings-appearance"
-            className={styles.section}
-            aria-labelledby="settings-appearance-title"
-          >
-            <div className={styles.sectionHeading}>
-              <h2 id="settings-appearance-title">Внешний вид</h2>
-              <p>Тема оформления приложения</p>
-            </div>
-            <ThemeSwitcher />
-          </section>
-          <section
-            id="settings-biorhythms"
-            className={styles.section}
-            aria-labelledby="settings-biorhythms-title"
-          >
-            <div className={styles.sectionHeading}>
-              <h2 id="settings-biorhythms-title">Биоритмы</h2>
-              <p>
-                Три цикла считаются от даты рождения и определяют, какие задачи ставить в какие дни
-              </p>
-            </div>
-            <div className={styles.biorhythmBirth}>
-              <TextField
-                name="birth_date"
-                label="Дата рождения"
-                type="date"
-                min="1900-01-01"
-                required
-                value={draft.birth_date}
-                error={errors.birth_date}
-                onChange={(event) => update('birth_date', event.target.value)}
-              />
-              <SettingsBiorhythmSummary birthDate={draft.birth_date} birthTime={draft.birth_time} />
-            </div>
-            <BiorhythmSettingsRows />
-          </section>
-          <section
-            id="settings-integrations"
-            className={`${styles.section} ${styles.integrationsSection}`}
-            aria-labelledby="settings-integrations-title"
-          >
-            <div className={styles.sectionHeading}>
-              <h2 id="settings-integrations-title">Календари</h2>
-              <p>
-                Импортируем события, чтобы план учитывал занятость, и выгружаем распределённые
-                задачи обратно
-              </p>
-            </div>
-            <CalendarConnections />
-          </section>
-          <section
-            id="settings-privacy"
-            className={styles.dataSection}
-            aria-label="Конфиденциальность"
-          >
-            <Asset name="data-shield" className={styles.shieldAsset} />
-            <p>
-              Дата рождения используется для расчёта биоритмов. Личные данные и часовой пояс можно
-              изменить в разделе «Аккаунт».
-            </p>
-            <Button
-              variant="secondary"
-              size="s"
-              onClick={() => {
-                window.document
-                  .getElementById('settings-account')
-                  ?.scrollIntoView({ block: 'start' })
-                setSection('account')
-              }}
+              <fieldset className={styles.workDays}>
+                <legend>Рабочие дни</legend>
+                <div>
+                  {DAYS.map((day, index) => (
+                    <label key={day} className={styles.dayChoice}>
+                      <input
+                        type="checkbox"
+                        checked={draft.work_days.includes(index + 1)}
+                        onChange={(event) =>
+                          update(
+                            'work_days',
+                            event.target.checked
+                              ? [...draft.work_days, index + 1].sort()
+                              : draft.work_days.filter((value) => value !== index + 1),
+                          )
+                        }
+                      />
+                      <span>{day}</span>
+                    </label>
+                  ))}
+                </div>
+                {!draft.work_days.length ? (
+                  <p className={styles.hint}>
+                    Рабочие дни отключены — задачи автоматически не распределяются.
+                  </p>
+                ) : null}
+              </fieldset>
+            </section>
+            <section
+              id="settings-notifications"
+              className={styles.section}
+              aria-labelledby="settings-notifications-title"
             >
-              Управление данными
-            </Button>
-          </section>
-          <section
-            id="settings-account"
-            className={styles.section}
-            aria-labelledby="settings-account-title"
-          >
-            <div className={styles.sectionHeading}>
-              <h2 id="settings-account-title">Аккаунт</h2>
-              <p>Личные данные и часовой пояс для расчёта вашего дня</p>
-            </div>
-            <div className={styles.twoColumns}>
-              {' '}
-              <TextField
-                name="birth_time"
-                label="Время рождения"
-                type="time"
-                step={60}
-                value={draft.birth_time}
-                error={errors.birth_time}
-                hint="Если время неизвестно, оставьте поле пустым"
-                onChange={(event) => update('birth_time', event.target.value)}
+              <div className={styles.sectionHeading}>
+                <h2 id="settings-notifications-title">Уведомления</h2>
+              </div>
+              <NotificationSettingsRows
+                breakAfter={draft.short_break_after_min}
+                sleepTime={draft.sleep_time}
+                wakeTime={draft.wake_time}
               />
-              <TextField
-                name="display_name"
-                label="Имя"
-                autoComplete="name"
-                maxLength={100}
-                value={draft.display_name}
-                error={errors.display_name}
-                onChange={(event) => update('display_name', event.target.value)}
-              />
-              <TextField
-                label="Email"
-                type="email"
-                autoComplete="email"
-                value={document.email}
-                readOnly
-                hint="Адрес, с которым вы вошли в аккаунт"
-              />
-              <SelectField
-                name="timezone"
-                label={required('Часовой пояс')}
-                value={draft.timezone}
-                required
-                error={errors.timezone}
-                onChange={(event) => update('timezone', event.target.value)}
-              >
-                {zones.map((zone) => (
-                  <option key={zone} value={zone}>
-                    {zone}
-                  </option>
-                ))}
-              </SelectField>
-            </div>
-          </section>
-          <div className={styles.formFooter}>
-            <p>
-              {form.error
-                ? 'Изменения не сохранены. Повторите попытку.'
-                : form.dirty && Object.keys(errors).length
-                  ? 'Исправьте значения — изменения сохранятся автоматически.'
-                  : form.dirty
-                    ? 'Изменения будут сохранены автоматически.'
-                    : 'Все изменения сохранены.'}
-            </p>
-            {form.dirty ? (
+            </section>
+            <section
+              id="settings-appearance"
+              className={styles.section}
+              aria-labelledby="settings-appearance-title"
+            >
+              <div className={styles.sectionHeading}>
+                <h2 id="settings-appearance-title">Внешний вид</h2>
+                <p>Тема оформления приложения</p>
+              </div>
+              <ThemeSwitcher />
+            </section>
+            <section
+              id="settings-biorhythms"
+              className={styles.section}
+              aria-labelledby="settings-biorhythms-title"
+            >
+              <div className={styles.sectionHeading}>
+                <h2 id="settings-biorhythms-title">Биоритмы</h2>
+                <p>
+                  Три цикла считаются от даты рождения и определяют, какие задачи ставить в какие
+                  дни
+                </p>
+              </div>
+              <div className={styles.biorhythmBirth}>
+                <TextField
+                  name="birth_date"
+                  label="Дата рождения"
+                  type="date"
+                  min="1900-01-01"
+                  required
+                  value={draft.birth_date}
+                  error={errors.birth_date}
+                  onChange={(event) => update('birth_date', event.target.value)}
+                />
+                <SettingsBiorhythmSummary
+                  birthDate={draft.birth_date}
+                  birthTime={draft.birth_time}
+                />
+              </div>
+              <BiorhythmSettingsRows />
+            </section>
+            <section
+              id="settings-integrations"
+              className={`${styles.section} ${styles.integrationsSection}`}
+              aria-labelledby="settings-integrations-title"
+            >
+              <div className={styles.sectionHeading}>
+                <h2 id="settings-integrations-title">Календари</h2>
+                <p>
+                  Импортируем события, чтобы план учитывал занятость, и выгружаем распределённые
+                  задачи обратно
+                </p>
+              </div>
+              <CalendarConnections />
+            </section>
+            <section
+              id="settings-privacy"
+              className={styles.dataSection}
+              aria-label="Конфиденциальность"
+            >
+              <Asset name="data-shield" className={styles.shieldAsset} />
+              <p>
+                Дата рождения используется для расчёта биоритмов. Личные данные и часовой пояс можно
+                изменить в разделе «Аккаунт».
+              </p>
               <Button
-                type="submit"
                 variant="secondary"
                 size="s"
-                disabled={form.pending || Object.keys(errors).length > 0}
+                onClick={() => {
+                  window.document
+                    .getElementById('settings-account')
+                    ?.scrollIntoView({ block: 'start' })
+                  setSection('account')
+                }}
               >
-                {form.pending ? 'Сохраняем…' : 'Сохранить сейчас'}
+                Управление данными
               </Button>
-            ) : null}
-          </div>
-        </form>
+            </section>
+            <section
+              id="settings-account"
+              className={styles.section}
+              aria-labelledby="settings-account-title"
+            >
+              <div className={styles.sectionHeading}>
+                <h2 id="settings-account-title">Аккаунт</h2>
+                <p>Личные данные и часовой пояс для расчёта вашего дня</p>
+              </div>
+              <div className={styles.twoColumns}>
+                {' '}
+                <TextField
+                  name="birth_time"
+                  label="Время рождения"
+                  type="time"
+                  step={60}
+                  value={draft.birth_time}
+                  error={errors.birth_time}
+                  hint="Если время неизвестно, оставьте поле пустым"
+                  onChange={(event) => update('birth_time', event.target.value)}
+                />
+                <TextField
+                  name="display_name"
+                  label="Имя"
+                  autoComplete="name"
+                  maxLength={100}
+                  value={draft.display_name}
+                  error={errors.display_name}
+                  onChange={(event) => update('display_name', event.target.value)}
+                />
+                <SelectField
+                  name="timezone"
+                  label={required('Часовой пояс')}
+                  value={draft.timezone}
+                  required
+                  error={errors.timezone}
+                  onChange={(event) => update('timezone', event.target.value)}
+                >
+                  {zones.map((zone) => (
+                    <option key={zone} value={zone}>
+                      {zone}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
+            </section>
+            <div className={styles.formFooter}>
+              <p>
+                {form.error
+                  ? 'Изменения не сохранены. Повторите попытку.'
+                  : form.dirty && Object.keys(errors).length
+                    ? 'Исправьте значения — изменения сохранятся автоматически.'
+                    : form.dirty
+                      ? 'Изменения будут сохранены автоматически.'
+                      : 'Все изменения сохранены.'}
+              </p>
+              {form.dirty ? (
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  size="s"
+                  disabled={form.pending || Object.keys(errors).length > 0}
+                >
+                  {form.pending ? 'Сохраняем…' : 'Сохранить сейчас'}
+                </Button>
+              ) : null}
+            </div>
+          </form>
+          <LoginMethods generation={generation} unsaved={form.dirty || form.pending} />
+        </div>
       </div>
       {form.notice ? (
         <Toast key={form.notice.id} className={styles.toast} onDismiss={form.dismiss}>

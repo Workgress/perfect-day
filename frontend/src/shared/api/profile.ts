@@ -70,7 +70,7 @@ function readProfile(value: ProfileDocument): ProfileDocument {
   if (
     !value ||
     typeof value.id !== 'string' ||
-    typeof value.email !== 'string' ||
+    (value.email !== null && typeof value.email !== 'string') ||
     !value.onboarding ||
     !['birth_date', 'chronotype', 'first_tasks', null].includes(value.onboarding.next_step)
   ) {

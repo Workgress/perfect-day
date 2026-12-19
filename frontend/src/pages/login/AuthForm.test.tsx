@@ -249,8 +249,14 @@ describe('auth forms', () => {
   it('keeps unavailable providers informational and opens real password recovery', async () => {
     const user = userEvent.setup()
     renderPage()
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json(
+        { error: { code: 'OAUTH_NOT_CONFIGURED', message: 'Вход пока недоступен' } },
+        { status: 503 },
+      ),
+    )
     await user.click(screen.getByRole('button', { name: 'Продолжить с Google' }))
-    expect(screen.getByRole('status')).toHaveTextContent('пока недоступен')
+    expect(await screen.findByRole('alert')).toHaveTextContent('пока недоступен')
     await user.click(screen.getByRole('button', { name: 'Забыли пароль?' }))
     expect(screen.getByRole('dialog', { name: 'Восстановить пароль' })).toBeVisible()
     expect(submitAuth).not.toHaveBeenCalled()

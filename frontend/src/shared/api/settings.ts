@@ -19,7 +19,7 @@ function readSettings(value: SettingsDocument): SettingsDocument {
     !value ||
     value.local ||
     typeof value.id !== 'string' ||
-    typeof value.email !== 'string' ||
+    (value.email !== null && typeof value.email !== 'string') ||
     !(value.display_name === null || typeof value.display_name === 'string') ||
     !profile ||
     typeof profile.timezone !== 'string' ||

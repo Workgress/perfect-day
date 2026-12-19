@@ -5,7 +5,7 @@ export type OnboardingStep = 'birth_date' | 'chronotype' | 'first_tasks'
 export type ProfileDocument = {
   local?: boolean
   id: string
-  email: string
+  email: string | null
   display_name: string | null
   profile: {
     birth_date: string | null

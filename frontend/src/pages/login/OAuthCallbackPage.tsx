@@ -6,18 +6,19 @@ import { OnboardingShell } from '@/shared/ui/onboarding/OnboardingShell'
 import { FormMessage } from '@/shared/ui/form-field/FormField'
 import { useSessionStore } from '@/stores/session'
 import { normalizeAuthError } from './auth'
-import { completeOAuthLogin } from './oauth'
+import { completeOAuthLogin, completeOAuthLink, loginProviders, providerNames } from './oauth'
 
 export function OAuthCallbackPage() {
   const navigate = useNavigate()
   const [params] = useState(() => new URLSearchParams(window.location.hash.slice(1)))
-  const provider = params.get('provider')
+  const provider = loginProviders.find((key) => key === params.get('provider'))
+  const linking = params.get('purpose') === 'link'
   const code = params.get('code')
-  const valid = (provider === 'yandex' || provider === 'vk') && !!code && !params.has('purpose')
+  const valid = !!provider && !!code && (linking || !params.has('purpose'))
   const [message, setMessage] = useState(() =>
     !valid ? 'Ссылка входа недействительна. Начните вход заново.' : '',
   )
-  const operation = useRef<ReturnType<typeof completeOAuthLogin> | null>(null)
+  const operation = useRef<ReturnType<typeof completeOAuthLogin> | Promise<void> | null>(null)
   useEffect(() => {
     window.history.replaceState(window.history.state, '', window.location.pathname)
     if (!valid) {
@@ -25,10 +26,16 @@ export function OAuthCallbackPage() {
     }
     let active = true
     // Reuse the one-time exchange during React StrictMode effect replay.
-    operation.current ??= completeOAuthLogin(provider, code)
+    operation.current ??= linking
+      ? completeOAuthLink(provider, code)
+      : completeOAuthLogin(provider, code)
     void operation.current
       .then((result) => {
         if (!active) return
+        if (!result) {
+          navigate(paths.settings + '#settings-login', { replace: true })
+          return
+        }
         useSessionStore
           .getState()
           .signIn({ accessToken: result.access_token, expiresIn: result.expires_in })
@@ -41,19 +48,21 @@ export function OAuthCallbackPage() {
     return () => {
       active = false
     }
-  }, [navigate, valid, provider, code])
+  }, [navigate, valid, provider, code, linking])
   return (
     <OnboardingShell step={1}>
       <h1 className="text-heading">
-        {provider === 'vk' ? 'Вход через VK ID' : 'Вход через Яндекс ID'}
+        {linking ? 'Подключение' : 'Вход через'} {provider ? providerNames[provider] : 'сервис'}
       </h1>
       {message ? (
         <>
           <FormMessage>{message}</FormMessage>
-          <Link to={paths.login}>Вернуться ко входу</Link>
+          <Link to={linking ? paths.settings : paths.login}>
+            {linking ? 'Вернуться к настройкам' : 'Вернуться ко входу'}
+          </Link>
         </>
       ) : (
-        <p role="status">Завершаем вход…</p>
+        <p role="status">{linking ? 'Подключаем аккаунт…' : 'Завершаем вход…'}</p>
       )}
     </OnboardingShell>
   )

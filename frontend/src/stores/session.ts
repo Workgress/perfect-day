@@ -94,8 +94,8 @@ export const useSessionStore = create<SessionStore>()(
           const profile = document.profile
           const user: SessionUser = {
             id: document.id,
-            email: document.email,
-            name: document.display_name ?? document.email,
+            email: document.email ?? undefined,
+            name: document.display_name ?? document.email ?? 'Пользователь',
             birthDate: profile?.birth_date ?? null,
             birthTime: profile?.birth_time?.slice(0, 5) ?? null,
             chronotype: profile?.chronotype ?? null,

@@ -17,7 +17,7 @@ import {
 import { RecoveryDialog } from './RecoveryDialog'
 import { cooldownLabel, useAuthCooldown } from './useAuthCooldown'
 import styles from './AuthForm.module.css'
-import { startOAuthLogin, type LoginProvider } from './oauth'
+import { loginProviders, providerNames, startOAuthLogin, type LoginProvider } from './oauth'
 import { normalizeAuthError } from './auth'
 
 type Props = { mode: AuthMode; initialEmail: string; redirectTo: string; passwordReset?: boolean }
@@ -166,21 +166,14 @@ export function AuthForm({ mode, initialEmail, redirectTo, passwordReset }: Prop
       {!isRegister ? (
         <>
           <div className={styles.social} aria-label="Вход через другие сервисы">
-            {['Google', 'Яндекс ID', 'VK ID'].map((provider) => (
+            {loginProviders.map((provider) => (
               <Button
                 key={provider}
                 variant="secondary"
                 disabled={pending}
-                onClick={() =>
-                  provider === 'Яндекс ID' || provider === 'VK ID'
-                    ? void handleOAuthLogin(provider === 'VK ID' ? 'vk' : 'yandex')
-                    : setNotice({
-                        text: `Вход через ${provider} пока недоступен. Используйте почту.`,
-                        tone: 'info',
-                      })
-                }
+                onClick={() => void handleOAuthLogin(provider)}
               >
-                Продолжить с {provider}
+                Продолжить с {providerNames[provider]}
               </Button>
             ))}
           </div>

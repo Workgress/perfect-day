@@ -700,3 +700,30 @@
     bottom: 88px;
   }
 }
+
+.content > .section {
+  padding-top: 32px;
+}
+.emailLink,
+.unlinkActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  color: var(--text-secondary);
+}
+.emailLink {
+  align-items: flex-end;
+}
+.emailLink > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.emailLink > span {
+  line-height: 40px;
+}
+.unlinkActions {
+  justify-content: flex-end;
+  max-width: 60%;
+  gap: var(--space-8);
+}
