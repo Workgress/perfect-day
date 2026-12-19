@@ -162,7 +162,7 @@ def validate_authentication_state(
         or device.expires_at <= now
     ):
         raise authentication_required()
-    if not user.is_email_verified:
+    if not user.can_use_session:
         raise AppError(403, "EMAIL_NOT_VERIFIED", "Подтвердите email")
 
 

@@ -194,6 +194,21 @@ describe('routes', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('finishes onboarding without submitting any tasks, even with an incomplete draft', async () => {
+    const router = renderAt('/onboarding/first-tasks', 'new-user', {
+      birthDate: '2003-09-20',
+      chronotype: 'lark',
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить задачу' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Продолжить без задач' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/today'))
+    const request = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith('/onboarding/complete'))
+    expect(JSON.parse(String(request?.[1]?.body)).tasks).toEqual([])
+    expect(useSessionStore.getState().isOnboarded).toBe(true)
+  })
+
   it('preserves the tasks and idempotency key when completion fails and is retried', async () => {
     const router = renderAt('/onboarding/first-tasks', 'new-user', {
       birthDate: '2003-09-20',

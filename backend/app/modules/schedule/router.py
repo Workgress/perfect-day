@@ -7,7 +7,7 @@ from app.core.private_api import PrivateAPIRoute
 from app.core.security import get_current_user
 from app.modules.planner.documentation import DESCRIPTION, PREVIEW_EXAMPLE
 from app.modules.schedule.dependencies import get_schedule_service
-from app.modules.schedule.schemas import OnboardingRequest, PlanPreview
+from app.modules.schedule.schemas import OnboardingCompletionRequest, OnboardingRequest, PlanPreview
 from app.modules.schedule.service import ScheduleService
 from app.modules.users.models import User
 from app.modules.users.schemas import ProfileDocument
@@ -41,6 +41,7 @@ async def preview(body: OnboardingRequest, user: CurrentUser, service: Scheduler
     response_model=ProfileDocument,
     summary="Атомарное завершение настройки",
     description=DESCRIPTION
+    + "\nПустой массив tasks завершает настройку без создания задач и расписания."
     + "\nIdempotency-Key: UUID обязателен. Задачи, план, completed_at и постоянная запись "
     "повтора сохраняются одной транзакцией. Повтор ключа и исходного тела "
     "возвращает исходный ответ, "
@@ -49,7 +50,7 @@ async def preview(body: OnboardingRequest, user: CurrentUser, service: Scheduler
     "Техническая ошибка: 503 PLANNER_UNAVAILABLE.",
 )
 async def complete(
-    body: OnboardingRequest,
+    body: OnboardingCompletionRequest,
     user: CurrentUser,
     service: Scheduler,
     key: Annotated[UUID, Header(alias="Idempotency-Key")],

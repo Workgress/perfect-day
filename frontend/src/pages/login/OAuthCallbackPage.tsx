@@ -29,10 +29,6 @@ export function OAuthCallbackPage() {
     void operation.current
       .then((result) => {
         if (!active) return
-        if ('message' in result) {
-          setMessage(result.message)
-          return
-        }
         useSessionStore
           .getState()
           .signIn({ accessToken: result.access_token, expiresIn: result.expires_in })

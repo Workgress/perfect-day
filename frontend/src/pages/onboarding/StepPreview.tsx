@@ -130,7 +130,7 @@ export function FirstTasksPreview() {
     >
       {!draft.tasks.length ? (
         <p className={`text-body-s ${styles.secondary}`}>
-          Добавьте свои задачи и нажмите «Составить план», чтобы сохранить их и завершить настройку.
+          Здесь появится расписание, когда вы добавите задачи.
         </p>
       ) : null}
       {draft.tasks.length && !valid ? (

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { paths } from '@/app/router/paths'
 import { TASK_TYPES, type OnboardingTask, type TaskType } from '@/shared/model/onboarding'
@@ -28,19 +28,22 @@ export function FirstTasksPage() {
     update({ tasks: draft.tasks.map((task) => (task.id === id ? { ...task, ...patch } : task)) })
     setError(null)
   }
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault()
+  const finish = async (skipTasks: boolean) => {
     if (complete.isPending) return
-    const validation = validateTasks(draft)
+    const validation = skipTasks ? null : validateTasks(draft)
     if (validation) {
       setError(validation)
       return
     }
     setError(null)
-    const submission = draft.completion ?? {
-      key: crypto.randomUUID(),
-      body: onboardingRequest(draft.tasks, timezone),
-    }
+    const previous = draft.completion
+    const submission =
+      previous && (previous.body.tasks.length === 0) === skipTasks
+        ? previous
+        : {
+            key: crypto.randomUUID(),
+            body: onboardingRequest(skipTasks ? [] : draft.tasks, timezone),
+          }
     update({ completion: submission })
     try {
       await complete.mutateAsync(submission)
@@ -69,15 +72,16 @@ export function FirstTasksPage() {
         ref={formRef}
         className={styles.form}
         noValidate
-        onSubmit={handleSubmit}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void finish(false)
+        }}
         aria-label="Первые задачи"
       >
         <fieldset className={styles.formFields} disabled={complete.isPending}>
           <div className={styles.taskList}>
             {!draft.tasks.length ? (
-              <p className={`text-body ${styles.empty}`}>
-                Пока нет задач. Добавьте первое дело на сегодня.
-              </p>
+              <p className={`text-body ${styles.empty}`}>Задачи можно добавить сейчас или позже.</p>
             ) : null}
             {draft.tasks.map((task, index) => (
               <div key={task.id} className={styles.task} data-type={task.type}>
@@ -168,7 +172,19 @@ export function FirstTasksPage() {
           </Button>
           <Button type="submit" disabled={complete.isPending}>
             <SparklesIcon />
-            {complete.isPending ? 'Составляем план…' : 'Составить план'}
+            {complete.isPending && complete.variables?.body.tasks.length
+              ? 'Составляем план…'
+              : 'Составить план'}
+          </Button>
+          <Button
+            className={styles.skipTasks}
+            variant="secondary"
+            disabled={complete.isPending}
+            onClick={() => void finish(true)}
+          >
+            {complete.isPending && complete.variables?.body.tasks.length === 0
+              ? 'Сохраняем профиль…'
+              : 'Продолжить без задач'}
           </Button>
         </div>
       </form>

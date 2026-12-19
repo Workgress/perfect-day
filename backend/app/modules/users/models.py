@@ -30,6 +30,12 @@ class User(UUIDPkMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     deleted_at: Mapped[datetime | None]
 
+    @property
+    def can_use_session(self) -> bool:
+        # Only OAuth registration creates passwordless accounts. The provider verifies
+        # the identity, but the mailbox may still be unsuitable for password recovery.
+        return self.is_email_verified or self.password_hash is None
+
     profile: Mapped["UserProfile | None"] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",

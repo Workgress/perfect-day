@@ -40,10 +40,13 @@ it('exchanges the code once in StrictMode and signs in without retaining the fra
   expect(window.location.hash).toBe('')
 })
 
-it('shows pending email verification without creating a session', async () => {
-  vi.mocked(completeYandexLogin).mockResolvedValue({ message: 'Подтвердите email' })
+it('offers a fresh login after an expired exchange without creating a session', async () => {
+  vi.mocked(completeYandexLogin).mockRejectedValue(new Error('Expired'))
   renderCallback()
-  expect(await screen.findByText('Подтвердите email')).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'Вернуться ко входу' })).toHaveAttribute(
+    'href',
+    '/login',
+  )
   expect(useSessionStore.getState().accessToken).toBeNull()
 })
 
