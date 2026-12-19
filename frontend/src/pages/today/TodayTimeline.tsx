@@ -5,6 +5,8 @@ import { apiError } from '@/shared/api/errors'
 import { Button } from '@/shared/ui/button/Button'
 import { useSessionStore } from '@/stores/session'
 import { DailyTimeline } from './DailyTimeline'
+import { CalendarImportDialog } from './CalendarImportDialog'
+import { ImportedEventCard } from './ImportedEventCard'
 import { TaskDayList } from './TaskDayList'
 import { useTodaySchedule } from './useTodaySchedule'
 import styles from './TodayPage.module.css'
@@ -34,6 +36,7 @@ export function TodayTimeline({
   const generation = useSessionStore((state) => state.generation)
   const timezone = useSessionStore((state) => state.timezone)
   const [movedTask, setMovedTask] = useState<Task>()
+  const [importDate, setImportDate] = useState<string>()
   const [moveFeedback, setMoveFeedback] = useState(false)
   const moveActions = useTaskActions(
     movedTask,
@@ -72,6 +75,7 @@ export function TodayTimeline({
   const day = state.day
     ? {
         ...state.day,
+        external_events: state.externalEvents,
         planning: details.isSuccess && !details.isFetching ? details.data : undefined,
       }
     : undefined
@@ -85,6 +89,31 @@ export function TodayTimeline({
 
   return (
     <div className={styles.plan}>
+      {state.calendarError && !state.loading && (
+        <div className={styles.replanFeedback} role="alert">
+          <p>Не удалось загрузить события календаря.</p>
+          <Button size="s" variant="secondary" onClick={() => void state.retryCalendar()}>
+            Повторить
+          </Button>
+        </div>
+      )}
+      {!state.loading && !query && !day && !!state.externalEvents?.length && (
+        <section aria-label="События календаря">
+          {state.externalEvents.map((event) => (
+            <ImportedEventCard key={event.id} event={event} date={state.date} timezone={timezone} />
+          ))}
+          <Button variant="secondary" size="s" onClick={() => setImportDate(state.date)}>
+            Импортировать из календаря
+          </Button>
+        </section>
+      )}
+      {importDate && (
+        <CalendarImportDialog
+          date={importDate}
+          generation={generation}
+          onClose={() => setImportDate(undefined)}
+        />
+      )}
       {moveFeedback && moveActions.notice ? (
         <Toast className={styles.notice} onDismiss={() => setMoveFeedback(false)}>
           <p>{moveActions.notice}</p>
@@ -188,6 +217,7 @@ export function TodayTimeline({
               movesDisabled={moveActions.pending || replanDisabled}
               isTaskMoveBlocked={moveActions.isBlocked}
               onCreateTask={create}
+              onImportCalendar={() => setImportDate(day!.date)}
             />
             <TaskDayList
               title="Без времени"

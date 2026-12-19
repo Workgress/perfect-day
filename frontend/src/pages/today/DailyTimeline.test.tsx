@@ -8,6 +8,31 @@ const now = new Date('2026-11-11T04:42:00Z')
 const normal = DAILY_SCHEDULE_FIXTURES.normal
 
 describe('daily timeline', () => {
+  it('keeps overlapping and all-day events individually accessible', async () => {
+    const event = {
+      provider: 'google' as const,
+      is_busy: true,
+      start_at: '2026-11-11T12:45:00Z',
+      end_at: '2026-11-11T13:00:00Z',
+    }
+    const day = {
+      ...normal,
+      external_events: [
+        { ...event, id: 'a', title: 'Звонок' },
+        { ...event, id: 'b', title: 'Встреча' },
+        { ...event, id: 'c', title: 'Праздник', start_at: null, end_at: null },
+      ],
+    }
+    render(<DailyTimeline day={day} now={now} />)
+    expect(screen.getByRole('button', { name: /Звонок.*17:45/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Праздник.*Весь день/ })).toBeEnabled()
+    const meeting = screen.getByRole('button', { name: /Встреча.*17:45/ })
+    meeting.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('dialog', { name: 'Встреча' })).toHaveTextContent('Google Календарь')
+    await userEvent.keyboard('{Escape}')
+    expect(meeting).toHaveFocus()
+  })
   it('keeps a one-minute free interval within its actual time boundaries in calendar mode', () => {
     render(
       <DailyTimeline

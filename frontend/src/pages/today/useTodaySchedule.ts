@@ -2,6 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { apiProblem } from '@/shared/api/errors'
 import { scheduleKeys, taskKeys } from '@/shared/api/planningKeys'
 import { getSchedule } from '@/shared/api/schedule'
+import { getCalendarDay } from '@/shared/api/calendar'
 import { getTask, getTasks } from '@/shared/api/tasks'
 import { dailySchedule } from '@/shared/lib/dailySchedule'
 import type { DailySchedule } from '@/shared/model/schedule'
@@ -74,6 +75,14 @@ export function useTodaySchedule(
     })),
   })
   const absent = apiProblem(schedule.error)?.code === 'SCHEDULE_NOT_FOUND'
+  const calendar = useQuery({
+    queryKey: [...scheduleKeys.day(generation, date), 'external-events'],
+    enabled: absent && tasks.isSuccess && !schedule.isFetching,
+    queryFn: ({ signal }) => taskSessionRequest(generation, (s) => getCalendarDay(date, s), signal),
+    retry: false,
+    staleTime: 0,
+  })
+  const externalEvents = absent ? calendar.data?.external_events : schedule.data?.external_events
   const deleted = new Set(
     missing.filter((_, index) => apiProblem(references[index]?.error)?.code === 'TASK_NOT_FOUND'),
   )
@@ -134,6 +143,10 @@ export function useTodaySchedule(
     }
   }
   return {
+    externalEvents,
+    date,
+    calendarError: absent ? calendar.error : null,
+    retryCalendar: calendar.refetch,
     version:
       !loading && !error && tasks.isSuccess && (schedule.isSuccess || absent)
         ? (schedule.data?.version ?? 0)

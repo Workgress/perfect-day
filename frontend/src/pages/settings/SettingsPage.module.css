@@ -154,9 +154,6 @@
 .calendarConnection + .calendarConnection {
   border-top: 1px solid var(--border-subtle);
 }
-.calendarConnection:first-child {
-  border-bottom: 1px solid var(--border-subtle);
-}
 .section.integrationsSection {
   gap: 16px;
 }
@@ -192,9 +189,50 @@
   color: var(--text-tertiary);
   font: 400 13px / 18px var(--font-sans);
 }
-.calendarConnect[data-variant='secondary']:disabled {
+.calendarText > p[data-status='connected']::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 2px 0;
+  background: var(--status-success);
+  border-radius: 50%;
+}
+.calendarConnect {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.calendarDialog {
+  position: fixed;
+  inset: calc(var(--dialog-viewport-top, 0px) + var(--dialog-viewport-height, 100dvh) / 2) 0 auto;
+  transform: translateY(-50%);
+  margin: 0 auto;
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(var(--dialog-viewport-height, 100dvh) - 32px);
+  padding: 24px;
+  background: var(--bg-surface);
   color: var(--text-primary);
-  border-color: var(--border-strong);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font: 400 14px / 20px var(--font-sans);
+}
+.calendarDialog::backdrop {
+  background: var(--bg-scrim);
+}
+.calendarDialog form {
+  display: grid;
+  gap: 16px;
+}
+.calendarDialog h2 {
+  font: 600 20px / 26px var(--font-sans);
+}
+.calendarDialog form > p {
+  color: var(--text-secondary);
+}
+.calendarDialog .calendarConnect {
+  justify-content: flex-end;
+  margin: 0;
 }
 .dataSection {
   display: flex;

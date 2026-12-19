@@ -58,7 +58,7 @@ function data() {
     warnings: [],
     moves: [],
   }
-  return { tasks, saved, date }
+  return { tasks, saved, date, events: [] as NonNullable<SavedSchedule['external_events']> }
 }
 
 function setup() {
@@ -76,6 +76,10 @@ function setup() {
   const client = createQueryClient()
   const router = createMemoryRouter(
     [
+      {
+        path: '/settings',
+        element: <p>Настройки</p>,
+      },
       {
         path: '/today',
         element: <TodayPage />,
@@ -110,6 +114,28 @@ function api(
   const request = vi.fn<typeof fetch>(async (url, init) => {
     const path = new URL(String(url))
     const method = init?.method ?? 'GET'
+    if (path.pathname.endsWith('/schedule/period')) {
+      return Response.json({
+        detail: 'full',
+        from_date: state.date,
+        to_date: state.date,
+        timezone,
+        saved_days: 0,
+        missing_days: 1,
+        occupancy: null,
+        days: [
+          {
+            date: state.date,
+            status: 'missing',
+            schedule: null,
+            schedule_ref: null,
+            occupancy: null,
+            free_windows: null,
+            external_events: state.events,
+          },
+        ],
+      })
+    }
     if (path.pathname.endsWith('/move') && method === 'POST') {
       if (options.moveError)
         return failed(options.moveError, options.moveError === 'SERVICE_UNAVAILABLE' ? 503 : 409)
@@ -549,6 +575,103 @@ describe('today with the saved schedule API', () => {
     )
     expect(request.mock.calls.filter(([url]) => String(url).includes('/tasks?'))).toHaveLength(2)
     expect(screen.queryByRole('list', { name: 'Интервалы расписания' })).not.toBeInTheDocument()
+    client.clear()
+  })
+
+  it('imports only selected calendars for today and reloads the schedule', async () => {
+    const state = data()
+    state.tasks = []
+    const request = api(state, { scheduleError: 'SCHEDULE_NOT_FOUND' })
+    const { client } = setup()
+    await ready()
+    request.mockClear()
+    request
+      .mockResolvedValueOnce(Response.json([{ provider: 'yandex', status: 'connected' }]))
+      .mockResolvedValueOnce(
+        Response.json([
+          { id: 'a', name: 'Учёба' },
+          { id: 'b', name: 'Работа' },
+        ]),
+      )
+      .mockResolvedValueOnce(Response.json({ events_upserted: 2, events_removed: 0 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Импортировать из календаря' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const submit = await dialog.findByRole('button', { name: 'Импортировать' })
+    expect(submit).toBeDisabled()
+    await userEvent.click(dialog.getByLabelText('Учёба'))
+    state.events.push({
+      id: 'event-1',
+      provider: 'yandex',
+      title: 'Встреча',
+      is_busy: true,
+      start_at: state.date + 'T12:45:00Z',
+      end_at: state.date + 'T13:00:00Z',
+    })
+    await userEvent.click(submit)
+    expect(await dialog.findByText(/Добавлено или обновлено событий за сегодня — 2/)).toBeVisible()
+    const [url, options] = request.mock.calls[2]
+    expect(String(url)).toMatch(/calendar-integrations\/yandex\/import$/)
+    expect(options?.method).toBe('POST')
+    expect(JSON.parse(String(options?.body))).toEqual({
+      calendar_ids: ['a'],
+      from: state.date,
+      to: state.date,
+    })
+    expect(
+      request.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith('/schedule')),
+    ).toBe(true)
+    await userEvent.click(dialog.getByText('Готово'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const event = await screen.findByRole('button', { name: /Встреча.*17:45–18:00/ })
+    expect(screen.getAllByText('Встреча')).toHaveLength(1)
+    await userEvent.click(event)
+    const details = screen.getByRole('dialog', { name: 'Встреча' })
+    expect(details).toHaveTextContent('Яндекс Календарь')
+    expect(details).toHaveTextContent('17:45–18:00')
+    expect(details).toHaveTextContent('15 мин')
+    await userEvent.click(within(details).getByRole('button', { name: 'Закрыть событие' }))
+    expect(event).toHaveFocus()
+    expect(screen.queryByText('На сегодня задач нет')).toBeNull()
+    expect(screen.getByRole('button', { name: /Свободно 08:00–17:45/ })).toBeEnabled()
+    client.clear()
+  })
+
+  it('automatically selects the only calendar without redundant controls', async () => {
+    const state = data()
+    state.tasks = []
+    const request = api(state, { scheduleError: 'SCHEDULE_NOT_FOUND' })
+    const { client } = setup()
+    await ready()
+    request.mockClear()
+    request
+      .mockResolvedValueOnce(Response.json([{ provider: 'yandex', status: 'connected' }]))
+      .mockResolvedValueOnce(Response.json([{ id: 'personal', name: 'Мои события' }]))
+      .mockResolvedValueOnce(Response.json({ events_upserted: 0, events_removed: 0 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Импортировать из календаря' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(await dialog.findByText('Мои события')).toBeVisible()
+    expect(dialog.getByText('Яндекс Календарь')).toBeVisible()
+    expect(dialog.queryByRole('combobox')).toBeNull()
+    expect(dialog.queryByRole('checkbox')).toBeNull()
+    await userEvent.click(dialog.getByRole('button', { name: 'Импортировать' }))
+    expect(await dialog.findByText('На сегодня событий нет.')).toBeVisible()
+    expect(JSON.parse(String(request.mock.calls[2][1]?.body)).calendar_ids).toEqual(['personal'])
+    client.clear()
+  })
+
+  it('opens calendar settings when no provider is connected', async () => {
+    const state = data()
+    state.tasks = []
+    const request = api(state, { scheduleError: 'SCHEDULE_NOT_FOUND' })
+    const { client, router } = setup()
+    await ready()
+    request.mockResolvedValueOnce(Response.json([{ provider: 'yandex', status: 'disconnected' }]))
+    await userEvent.click(screen.getByRole('button', { name: 'Импортировать из календаря' }))
+    await userEvent.click(await screen.findByText('Настроить календари'))
+    expect(router.state.location).toMatchObject({
+      pathname: '/settings',
+      hash: '#settings-integrations',
+    })
     client.clear()
   })
 

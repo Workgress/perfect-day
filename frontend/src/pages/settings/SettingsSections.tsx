@@ -1,7 +1,6 @@
 import { useId } from 'react'
 import { Toggle } from '@/shared/ui/toggle/Toggle'
-import { Button } from '@/shared/ui/button/Button'
-import { SettingsAsset } from './SettingsAsset'
+
 import styles from './SettingsPage.module.css'
 
 function SettingsToggleRow({
@@ -86,34 +85,6 @@ export function NotificationSettingsRows({
         title="Каналы и тихие часы"
         description={`В приложении и push · тихо с ${sleepTime} до ${wakeTime}`}
       />
-    </div>
-  )
-}
-
-export function CalendarConnections() {
-  return (
-    <div className={styles.calendarConnections}>
-      {['Google Календарь', 'Яндекс Календарь', 'Apple Календарь (iCloud)'].map((name) => (
-        <div key={name} className={styles.calendarConnection}>
-          <div className={styles.calendarIcon}>
-            <SettingsAsset name="calendar-provider" className={styles.providerAsset} />
-          </div>
-          <div className={styles.calendarText}>
-            <p>{name}</p>
-            <p>Не подключён</p>
-          </div>
-          <Button
-            variant="secondary"
-            size="s"
-            disabled
-            title="Подключение календарей пока недоступно"
-            className={styles.calendarConnect}
-            aria-label={`Подключить ${name}`}
-          >
-            Подключить
-          </Button>
-        </div>
-      ))}
     </div>
   )
 }

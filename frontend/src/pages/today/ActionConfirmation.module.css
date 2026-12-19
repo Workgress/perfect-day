@@ -1,3 +1,16 @@
+.calendarChoice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}
+.calendarChoice input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent-text);
+}
 .dialog {
   position: fixed;
   inset: auto 0 auto;

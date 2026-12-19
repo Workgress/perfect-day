@@ -23,11 +23,8 @@ import { taskSessionRequest } from '@/pages/today/taskSessionRequest'
 import { daySegments } from './settingsModel'
 import { useSettingsForm } from './useSettingsForm'
 import { SettingsAsset as Asset } from './SettingsAsset'
-import {
-  BiorhythmSettingsRows,
-  CalendarConnections,
-  NotificationSettingsRows,
-} from './SettingsSections'
+import { BiorhythmSettingsRows, NotificationSettingsRows } from './SettingsSections'
+import { CalendarConnections } from './CalendarConnections'
 import { SettingsBiorhythmSummary } from './SettingsBiorhythmSummary'
 import styles from './SettingsPage.module.css'
 
@@ -226,8 +223,9 @@ function SettingsForm({
   const { draft, update, errors } = form
   const [section, setSection] = useState('routine')
   useEffect(() => {
-    if (window.location.hash === '#settings-login')
-      window.document.getElementById('settings-login')?.scrollIntoView?.()
+    const hash = window.location.hash
+    if (hash === '#settings-login' || hash === '#settings-integrations')
+      window.document.getElementById(hash.slice(1))?.scrollIntoView?.()
     const updateSection = () => {
       if (
         window.scrollY > 0 &&
@@ -538,12 +536,9 @@ function SettingsForm({
             >
               <div className={styles.sectionHeading}>
                 <h2 id="settings-integrations-title">Календари</h2>
-                <p>
-                  Импортируем события, чтобы план учитывал занятость, и выгружаем распределённые
-                  задачи обратно
-                </p>
+                <p>Подключите календарь, чтобы учитывать занятость при планировании дня.</p>
               </div>
-              <CalendarConnections />
+              <CalendarConnections generation={generation} unsaved={form.dirty || form.pending} />
             </section>
             <section
               id="settings-privacy"

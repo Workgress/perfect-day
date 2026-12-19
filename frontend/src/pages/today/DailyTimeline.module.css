@@ -641,3 +641,36 @@ button.free:hover {
     padding-inline: var(--space-12);
   }
 }
+.inlineEvent {
+  position: relative;
+  height: 64px;
+  margin-bottom: 8px;
+  --slot-color: var(--type-routine);
+  --slot-soft: var(--type-routine-soft);
+}
+.inlineEvent .cardTitle {
+  -webkit-line-clamp: 1;
+}
+.slot[data-kind='event'] {
+  z-index: 4;
+}
+.slot[data-kind='event'][data-size='compact'] .cardMeta {
+  display: block;
+}
+.slot[data-kind='event'][data-size='compact'] .cardTitle {
+  min-width: 0;
+}
+.scale:has(.slot[data-kind='event']) .now {
+  z-index: 3;
+}
+.slot[data-kind='event'] .card,
+.inlineEvent .card {
+  cursor: pointer;
+}
+.slot[data-kind='event'][data-size='compact'] .card > svg {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.slot[data-kind='event'][data-size='compact'] .cardContent {
+  padding-right: 0;
+}
