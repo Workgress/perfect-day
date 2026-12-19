@@ -249,6 +249,17 @@ describe('auth forms', () => {
   it('keeps unavailable providers informational and opens real password recovery', async () => {
     const user = userEvent.setup()
     renderPage()
+    for (const [provider, name] of [
+      ['google', 'Google'],
+      ['yandex', 'Яндекс ID'],
+      ['vk', 'VK ID'],
+    ]) {
+      expect(
+        screen
+          .getByRole('button', { name: `Продолжить с ${name}` })
+          .querySelector(`img[data-provider-logo="${provider}"]`),
+      ).toBeInTheDocument()
+    }
     vi.mocked(fetch).mockResolvedValueOnce(
       Response.json(
         { error: { code: 'OAUTH_NOT_CONFIGURED', message: 'Вход пока недоступен' } },

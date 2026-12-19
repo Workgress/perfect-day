@@ -20,13 +20,26 @@ describe('daily timeline', () => {
       external_events: [
         { ...event, id: 'a', title: 'Звонок' },
         { ...event, id: 'b', title: 'Встреча' },
-        { ...event, id: 'c', title: 'Праздник', start_at: null, end_at: null },
+        {
+          ...event,
+          id: 'c',
+          provider: 'yandex' as const,
+          title: 'Праздник',
+          start_at: null,
+          end_at: null,
+        },
       ],
     }
     render(<DailyTimeline day={day} now={now} />)
     expect(screen.getByRole('button', { name: /Звонок.*17:45/ })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Праздник.*Весь день/ })).toBeEnabled()
     const meeting = screen.getByRole('button', { name: /Встреча.*17:45/ })
+    expect(meeting.querySelector('img[data-provider-logo="google"]')).toBeInTheDocument()
+    expect(
+      screen
+        .getByRole('button', { name: /Праздник.*Весь день/ })
+        .querySelector('img[data-provider-logo="yandex"]'),
+    ).toBeInTheDocument()
     meeting.focus()
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('dialog', { name: 'Встреча' })).toHaveTextContent('Google Календарь')

@@ -50,6 +50,36 @@ describe('daily timeline geometry', () => {
     expect(result.rows[0].top + result.rows[0].height).toBe(result.rows[1].top)
   })
 
+  it('keeps imported events within their exact time intervals when they touch', () => {
+    const day: DailySchedule = {
+      ...DAILY_SCHEDULE_FIXTURES.empty,
+      external_events: [
+        {
+          id: 'first',
+          provider: 'yandex',
+          title: 'Работа над проектом',
+          start_at: '2026-11-11T12:45:00Z',
+          end_at: '2026-11-11T13:00:00Z',
+          is_busy: true,
+        },
+        {
+          id: 'second',
+          provider: 'google',
+          title: 'Встреча',
+          start_at: '2026-11-11T13:00:00Z',
+          end_at: '2026-11-11T13:05:00Z',
+          is_busy: true,
+        },
+      ],
+    }
+    const result = buildTimeline(day, true, now)
+    expect(result.events).toHaveLength(2)
+    expect(result.events[0].height).toBe(18)
+    expect(result.events[1].height).toBe(6)
+    expect(result.events[0].top + result.events[0].height).toBe(result.events[1].top)
+    expect(result.separateEvents).toHaveLength(0)
+  })
+
   it('shows only unoccupied gaps of at least an hour inside the work window', () => {
     const result = buildTimeline(normal, true, now)
     expect(

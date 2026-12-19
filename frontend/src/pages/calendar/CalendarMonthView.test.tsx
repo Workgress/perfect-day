@@ -156,6 +156,7 @@ describe('compact calendar month', () => {
     api({ withEvent: true })
     renderMonth()
     const date = await screen.findByRole('button', { name: /10 ноября.*Событий календаря — 1/ })
+    expect(date.querySelector('img[data-provider-logo="yandex"]')).toBeInTheDocument()
     await screen.findByText('Есть задачи или события')
     expect(date).not.toHaveAttribute('data-muted')
   })

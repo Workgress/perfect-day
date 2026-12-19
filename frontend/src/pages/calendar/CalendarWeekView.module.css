@@ -447,3 +447,11 @@ button.unplacedTask:hover {
 .interval[data-kind='event'] {
   cursor: pointer;
 }
+.interval[data-kind='event'] > img {
+  width: 14px;
+  height: 14px;
+}
+.row[data-size='tiny'] .interval[data-kind='event'] > img {
+  width: 12px;
+  height: 12px;
+}

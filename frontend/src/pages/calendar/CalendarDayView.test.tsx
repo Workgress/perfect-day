@@ -105,7 +105,9 @@ describe('calendar day schedule', () => {
   it.each([true, false])('opens an imported event when missing plan is %s', async (missing) => {
     api({ missing, imported: true })
     renderWithProviders(<CalendarDayView date="2026-11-11" now={now} />)
-    await userEvent.click(await screen.findByRole('button', { name: /Звонок.*17:45–18:00/ }))
+    const event = await screen.findByRole('button', { name: /Звонок.*17:45–18:00/ })
+    expect(event.querySelector('img[data-provider-logo="google"]')).toBeInTheDocument()
+    await userEvent.click(event)
     expect(screen.getByRole('dialog', { name: 'Звонок' })).toHaveTextContent('Google Календарь')
   })
   it('renders compact event rows, system blocks and current time without the former timeline', async () => {

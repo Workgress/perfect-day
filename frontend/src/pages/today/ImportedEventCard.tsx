@@ -1,7 +1,8 @@
 import { useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExternalEvent } from '@/shared/model/schedule'
-import { CalendarIcon, XIcon } from '@/shared/ui/icon/icons'
+import { XIcon } from '@/shared/ui/icon/icons'
+import { ProviderLogo } from '@/shared/ui/provider-logo/ProviderLogo'
 import { Button } from '@/shared/ui/button/Button'
 import { timelineClock, timelineDuration } from './timelineModel'
 import { useTaskDialog } from './useTaskDialog'
@@ -22,7 +23,14 @@ export function ImportedEventCard({ event, timezone, date, placement }: Props) {
       className={placement ? styles.slot : styles.inlineEvent}
       data-kind="event"
       data-type="routine"
-      data-size={placement && placement.height >= 62 ? 'regular' : 'compact'}
+      data-size={
+        placement && placement.height < 12
+          ? 'tiny'
+          : placement && placement.height >= 62
+            ? 'regular'
+            : 'compact'
+      }
+      data-short={(!!placement && placement.height < 26) || undefined}
       style={placement}
     >
       <ImportedEventButton event={event} date={date} timezone={timezone} className={styles.card} />
@@ -62,7 +70,7 @@ export function ImportedEventButton({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={[title, meta, source].join('. ')}
-        title={title + ' · ' + meta}
+        title={title + ' · ' + meta + ' · ' + source}
         data-event-trigger
         onClick={() => setOpen(true)}
       >
@@ -75,14 +83,15 @@ export function ImportedEventButton({
                 <span className={styles.cardType}> · {source}</span>
               </span>
             </span>
-            <CalendarIcon size={14} />
           </>
         )}
+        <ProviderLogo service={event.provider} size={16} className={styles.sourceLogo} />
       </button>
       {open && (
         <EventDetails
           title={title}
           source={source}
+          provider={event.provider}
           time={time}
           duration={duration}
           date={date}
@@ -98,6 +107,7 @@ export function ImportedEventButton({
 function EventDetails({
   title,
   source,
+  provider,
   time,
   duration,
   date,
@@ -107,6 +117,7 @@ function EventDetails({
 }: {
   title: string
   source: string
+  provider: ExternalEvent['provider']
   time: string
   duration: string
   date: string
@@ -145,7 +156,7 @@ function EventDetails({
         <header className={panel.header}>
           <div className={panel.tags}>
             <span className={panel.type}>
-              <CalendarIcon size={14} />
+              <ProviderLogo service={provider} size={16} />
               {source}
             </span>
             <span className={panel.status}>{busy ? 'Время занято' : 'Время свободно'}</span>

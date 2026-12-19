@@ -324,7 +324,6 @@ button.card:hover {
   right: 13px;
   width: 12px;
   height: 12px;
-  margin-top: 0;
 }
 .slot[data-size='compact'] .dragHandle {
   height: 18px;
@@ -686,10 +685,27 @@ button.free:hover {
 .inlineEvent .card {
   cursor: pointer;
 }
-.slot[data-kind='event'][data-size='compact'] .card > svg {
-  top: 50%;
-  transform: translateY(-50%);
+.card[data-kind='event'] {
+  align-items: center;
+  padding-inline: 12px;
+  gap: var(--space-8);
+}
+.card[data-kind='event'] > .sourceLogo {
+  margin-left: auto;
 }
 .slot[data-kind='event'][data-size='compact'] .cardContent {
   padding-right: 0;
+}
+.slot[data-kind='event'][data-short][data-size='compact'] .card {
+  inset-block: 1px;
+  padding-block: 0;
+}
+.slot[data-kind='event'][data-short] .cardTitle,
+.slot[data-kind='event'][data-short] .cardMeta {
+  font-size: 11px;
+  line-height: 12px;
+}
+.slot[data-kind='event'][data-short] .sourceLogo {
+  width: 12px;
+  height: 12px;
 }

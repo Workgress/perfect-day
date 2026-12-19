@@ -1,6 +1,7 @@
 import { apiError } from '@/shared/api/errors'
 import { Button } from '@/shared/ui/button/Button'
 import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
+import { ProviderLogo } from '@/shared/ui/provider-logo/ProviderLogo'
 import { calendarDateLabel } from './calendarNavigation'
 import { calendarCriticalLabel, useCalendarCriticalDays } from './useCalendarCriticalDays'
 import { useCalendarPeriod } from './useCalendarPeriod'
@@ -64,6 +65,9 @@ export function CalendarMonthView({
             })
             const tasksKnown = !state.loading && !state.error && !day.loading && !day.error
             const eventCount = day.data?.external_events?.length ?? 0
+            const eventProviders = [
+              ...new Set(day.data?.external_events?.map((event) => event.provider)),
+            ]
             const hasTasks = tasksKnown && (day.tasks.length > 0 || eventCount > 0)
             const mark = marks.get(day.date)
             const description = [
@@ -74,7 +78,16 @@ export function CalendarMonthView({
                     ? ''
                     : 'Нет задач'
                 : 'Задачи не загружены',
-              eventCount ? 'Событий календаря — ' + eventCount : '',
+              eventCount
+                ? 'Событий календаря — ' +
+                  eventCount +
+                  ' · ' +
+                  eventProviders
+                    .map((provider) =>
+                      provider === 'google' ? 'Google Календарь' : 'Яндекс Календарь',
+                    )
+                    .join(', ')
+                : '',
               mark ? calendarCriticalLabel(mark) : '',
             ]
               .filter(Boolean)
@@ -93,7 +106,12 @@ export function CalendarMonthView({
                 >
                   <span>{Number(day.date.slice(8))}</span>
                   {hasTasks ? (
-                    <TaskMarker critical={Boolean(mark)} />
+                    <span className={styles.dayMarkers}>
+                      {day.tasks.length || mark ? <TaskMarker critical={Boolean(mark)} /> : null}
+                      {eventProviders.map((provider) => (
+                        <ProviderLogo key={provider} service={provider} size={12} />
+                      ))}
+                    </span>
                   ) : mark ? (
                     <i className={`${styles.diamond} ${styles.dateDiamond}`} aria-hidden="true" />
                   ) : null}

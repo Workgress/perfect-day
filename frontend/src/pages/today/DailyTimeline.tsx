@@ -249,7 +249,7 @@ function TimelineContent({
       >
         {timeline.rows.length || timeline.events.length ? (
           <div className={styles.rail} aria-hidden="true" style={{ height: timeline.height }}>
-            {timeline.events.map(({ id, top, intervalHeight: height }) => (
+            {timeline.events.map(({ id, top, height }) => (
               <span
                 key={id}
                 className={styles.railSegment}

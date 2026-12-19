@@ -189,6 +189,12 @@ describe('calendar week view', () => {
     expect(day.getByRole('button', { name: /Открыть день/ })).not.toHaveTextContent('+')
     expect(day.queryByText('План не сохранён')).toBeNull()
     expect(day.getByRole('button', { name: /Выезд.*Весь день/ })).toBeVisible()
+    expect(
+      day
+        .getByRole('button', { name: /Выезд.*Весь день/ })
+        .querySelector('img[data-provider-logo="google"]'),
+    ).toBeInTheDocument()
+    expect(call.querySelector('img[data-provider-logo="yandex"]')).toBeInTheDocument()
     expect(call.closest('li')).toHaveStyle({ top: '704px', height: '14px' })
     const evening = day.getByRole('button', { name: /Поздняя встреча.*20:00–21:30/ })
     expect(evening.closest('li')).toHaveStyle({ top: '866px', height: '104px' })

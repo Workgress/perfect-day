@@ -158,12 +158,11 @@ export function buildTimeline(day: DailySchedule, showCompleted: boolean, now: D
   )
   const eventRows = timed.map((event) => {
     const top = position(Math.max(start, event.start))
-    const intervalHeight = position(Math.min(end, event.end)) - top
+    const height = position(Math.min(end, event.end)) - top
     return {
       ...event,
       top,
-      intervalHeight,
-      height: Math.max(32, intervalHeight),
+      height,
       overlaps: !event.is_busy,
     }
   })

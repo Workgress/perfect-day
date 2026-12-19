@@ -8,7 +8,7 @@ import { BIORHYTHM_CYCLES, type BiorhythmCycle } from '@/shared/model/biorhythm'
 import { TASK_TYPES, type Task } from '@/shared/model/task'
 import { Button } from '@/shared/ui/button/Button'
 import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
-import { CalendarIcon, CheckIcon, LockIcon, PlusIcon, SparklesIcon } from '@/shared/ui/icon/icons'
+import { CheckIcon, LockIcon, PlusIcon, SparklesIcon } from '@/shared/ui/icon/icons'
 import { ImportedEventButton } from '@/pages/today/ImportedEventCard'
 import { SYSTEM_SLOT_LABELS, timelineClock, timelineDuration } from '@/pages/today/timelineModel'
 import { CalendarTaskButton } from './CalendarTaskButton'
@@ -300,7 +300,6 @@ export function CalendarWeekView({
                         className={styles.interval}
                       >
                         <span className={styles.title}>{event.title || 'Без названия'}</span>
-                        <CalendarIcon size={12} />
                       </ImportedEventButton>
                     ))}
                   </div>
@@ -345,7 +344,7 @@ export function CalendarWeekView({
                           const duration = timelineDuration(geometry.duration)
                           const Marker =
                             row.kind === 'event'
-                              ? CalendarIcon
+                              ? null
                               : row.task?.status === 'done'
                                 ? CheckIcon
                                 : row.is_pinned

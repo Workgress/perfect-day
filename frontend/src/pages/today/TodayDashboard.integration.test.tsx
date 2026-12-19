@@ -263,6 +263,14 @@ describe('assembled Today dashboard', () => {
   })
   afterEach(() => vi.useRealTimers())
 
+  it('displays longer waits for the next task in hours and minutes', async () => {
+    vi.setSystemTime(new Date('2026-11-11T01:42:00Z'))
+    const { client } = setup()
+    const summary = await screen.findByRole('complementary', { name: 'Сводка дня' })
+    expect(await within(summary).findByText('Далее через 3 ч 18 мин')).toBeVisible()
+    client.clear()
+  })
+
   it('uses detailed server reasons in both the next task and task panel', async () => {
     const text =
       'Учтено предпочтительное время начала. Сохранён обязательный перерыв перед задачей.'

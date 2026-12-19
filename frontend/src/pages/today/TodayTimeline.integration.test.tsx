@@ -626,6 +626,8 @@ describe('today with the saved schedule API', () => {
     await userEvent.click(dialog.getByText('Готово'))
     expect(screen.queryByRole('dialog')).toBeNull()
     const event = await screen.findByRole('button', { name: /Встреча.*17:45–18:00/ })
+    expect(event.parentElement).toHaveStyle({ height: '18px' })
+    expect(event.parentElement).toHaveAttribute('data-short', 'true')
     expect(screen.getAllByText('Встреча')).toHaveLength(1)
     await userEvent.click(event)
     const details = screen.getByRole('dialog', { name: 'Встреча' })

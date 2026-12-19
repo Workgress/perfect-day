@@ -8,6 +8,11 @@
 .social {
   gap: 10px;
 }
+.social img[data-provider-logo='google'] {
+  padding: 2px;
+  border-radius: 4px;
+  background: #fff;
+}
 
 .form {
   gap: 20px;
