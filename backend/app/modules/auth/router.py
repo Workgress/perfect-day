@@ -27,9 +27,11 @@ from app.modules.auth.dependencies import (
     limit_reset_password,
     limit_verification,
 )
+from app.modules.auth.oauth_provider import OAuthProvider
 from app.modules.auth.schemas import (
     ChangePasswordRequest,
     EmailRequest,
+    LoginMethods,
     MessageResponse,
     RegisterRequest,
     ResetPasswordRequest,
@@ -315,3 +317,51 @@ async def change_password(
     response = Response(status_code=204)
     clear_refresh_cookie(response, settings)
     return response
+
+
+@router.get("/methods", summary="Способы входа")
+async def login_methods(
+    response: Response,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> LoginMethods:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.login_methods(context)
+
+
+@router.delete(
+    "/methods/{provider}", status_code=204, dependencies=[Depends(require_trusted_origin)]
+)
+async def unlink_provider(
+    provider: OAuthProvider,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> None:
+    await service.unlink_provider(context, provider)
+
+
+@router.post(
+    "/email/link",
+    status_code=202,
+    dependencies=[Depends(require_trusted_origin), Depends(limit_resend)],
+)
+async def request_email_link(
+    body: EmailRequest,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> MessageResponse:
+    await service.request_email_link(context, str(body.email))
+    return MessageResponse(message="Откройте ссылку из письма в этом браузере")
+
+
+@router.post(
+    "/email/confirm",
+    status_code=204,
+    dependencies=[Depends(require_trusted_origin), Depends(limit_verification)],
+)
+async def confirm_email_link(
+    body: VerifyEmailRequest,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> None:
+    await service.confirm_email_link(context, body.token.get_secret_value())

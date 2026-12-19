@@ -41,7 +41,7 @@ def test_migration_revision_ids_are_unique_before_alembic_loads_them() -> None:
 
 def test_canonical_graph_keeps_planner_0006_and_places_task_change_after_it() -> None:
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_heads() == ["0016_vk_id"]
+    assert script.get_heads() == ["0017_optional_oauth_email"]
     planner = script.get_revision("0006")
     tasks = script.get_revision("0007")
     assert planner is not None and tasks is not None
@@ -68,7 +68,7 @@ def test_canonical_graph_keeps_planner_0006_and_places_task_change_after_it() ->
     merge = script.get_revision("0015_merge_calendar_events")
     assert merge is not None
     assert set(merge.down_revision) == {"0014_calendar_storage", "0014_imported_events"}
-    assert len(list(script.walk_revisions())) == 18
+    assert len(list(script.walk_revisions())) == 19
 
 
 def test_profile_settings_migration_renders_defaults_constraints_and_downgrade() -> None:

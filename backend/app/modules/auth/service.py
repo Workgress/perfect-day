@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -23,6 +24,7 @@ from app.modules.auth.models import AuthSession, EmailTokenPurpose
 from app.modules.auth.oauth_provider import OAuthIdentity
 from app.modules.auth.oauth_state import OAuthLinkCompletion
 from app.modules.auth.repository import AuthRepository
+from app.modules.auth.schemas import LoginMethods
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,7 @@ class AuthService:
                 or user.is_email_verified
                 or user.password_hash is None
                 or email_token is None
+                or email_token.pending_email is not None
                 or email_token.used_at is not None
                 or email_token.expires_at <= now
             ):
@@ -182,10 +185,6 @@ class AuthService:
             await self.repository.lock_external_identity(provider, identity.subject)
             user_id = await self.repository.external_identity_owner(provider, identity.subject)
             if user_id is None:
-                if identity.email is None:
-                    raise AppError(
-                        400, "OAUTH_EMAIL_REQUIRED", "Разрешите провайдеру передать email"
-                    )
                 user = await self.repository.create_user(identity.email, None)
                 if user is None:
                     raise AppError(
@@ -194,10 +193,16 @@ class AuthService:
                         "Аккаунт с этой почтой уже существует. "
                         "Войдите в него для привязки провайдера",
                     )
-                user.is_email_verified = identity.email_verified
+                user.is_email_verified = identity.email is not None and identity.email_verified
                 await self.repository.add_external_identity(user.id, provider, identity.subject)
             else:
                 user = await self.repository.lock_user(user_id)
+                # A concurrent unlink may have committed while we waited on the user.
+                if (
+                    await self.repository.external_identity_owner(provider, identity.subject)
+                    != user_id
+                ):
+                    raise authentication_required()
             if user is None or not user.is_active or user.deleted_at is not None:
                 raise authentication_required()
             if not user.can_use_session:
@@ -238,6 +243,86 @@ class AuthService:
                 await self.repository.add_external_identity(
                     context.user.id, provider, completion.identity.subject
                 )
+
+    def _available_providers(self) -> list[str]:
+        return [
+            name
+            for name in ("google", "yandex", "vk")
+            if getattr(self.settings, f"{name}_oauth_client_id")
+            and getattr(self.settings, f"{name}_oauth_redirect_uri")
+        ]
+
+    async def login_methods(self, context: AuthContext) -> LoginMethods:
+        async with self.session.begin():
+            await self._lock_context(context)
+            user = context.user
+            return LoginMethods(
+                email=user.email,
+                email_verified=user.is_email_verified,
+                has_password=user.password_hash is not None,
+                providers=sorted(await self.repository.providers(user.id)),
+                available=self._available_providers(),
+            )
+
+    async def unlink_provider(self, context: AuthContext, provider: str) -> None:
+        async with self.session.begin():
+            await self._lock_context(context)
+            user = context.user
+            linked = await self.repository.providers(user.id)
+            if provider not in linked:
+                return
+            password_login = user.email and user.is_email_verified and user.password_hash
+            remaining = (linked - {provider}).intersection(self._available_providers())
+            if not password_login and not remaining:
+                raise AppError(409, "LAST_LOGIN_METHOD", "Сначала добавьте другой способ входа")
+            await self.repository.remove_provider(user.id, provider)
+
+    async def request_email_link(self, context: AuthContext, email: str) -> None:
+        await self.limiter.enforce("link-email", str(context.user.id), 5, 3600)
+        async with self.session.begin():
+            await self._lock_context(context)
+            user = context.user
+            if user.is_email_verified or user.password_hash is not None:
+                raise AppError(409, "EMAIL_ALREADY_VERIFIED", "Почта уже подтверждена")
+            if await self.repository.email_taken(email, user.id):
+                raise AppError(409, "EMAIL_ALREADY_EXISTS", "Эта почта уже занята")
+            lease = await self.limiter.start_verification_cooldown(email)
+            now = datetime.now(UTC)
+            expires_at = now + timedelta(hours=self.settings.email_verification_ttl_hours)
+            token = "link." + generate_token()
+            await self.repository.invalidate_email_tokens(user.id, now)
+            await self.repository.add_email_token(
+                user.id, hash_token(token), now, expires_at, pending_email=email
+            )
+        await self._publish(email, token, expires_at, lease)
+
+    async def confirm_email_link(self, context: AuthContext, token: str) -> None:
+        async with self.session.begin():
+            await self._lock_context(context)
+            user = context.user
+            ticket = await self.repository.lock_email_token(hash_token(token))
+            now = datetime.now(UTC)
+            if (
+                ticket is None
+                or ticket.user_id != user.id
+                or not ticket.pending_email
+                or ticket.used_at is not None
+                or ticket.expires_at <= now
+                or user.is_email_verified
+                or user.password_hash is not None
+            ):
+                raise AppError(
+                    400, "INVALID_EMAIL_TOKEN", "Ссылка устарела или относится к другому аккаунту"
+                )
+            user.email = ticket.pending_email
+            user.is_email_verified = True
+            ticket.used_at = now
+            try:
+                await self.session.flush()
+            except IntegrityError as exc:
+                if getattr(exc.orig, "sqlstate", None) != "23505":
+                    raise
+                raise AppError(409, "EMAIL_ALREADY_EXISTS", "Эта почта уже занята") from None
 
     async def refresh(
         self,
@@ -368,6 +453,7 @@ class AuthService:
                 or user.deleted_at is not None
                 or not user.is_email_verified
                 or email_token is None
+                or email_token.pending_email is not None
                 or email_token.used_at is not None
                 or email_token.expires_at <= now
             ):

@@ -124,7 +124,7 @@ async def test_calendar_merge_preserves_rows_from_either_existing_revision(
         await asyncio.to_thread(command.upgrade, alembic_config, "head")
         async with engine.connect() as connection:
             assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "0016_vk_id"
+                "0017_optional_oauth_email"
             )
             assert await connection.run_sync(_diff) == []
             if starting_revision == "0014_calendar_storage":

@@ -420,7 +420,6 @@ async def test_vk_login(auth_api: AuthAPI, failure: str | None) -> None:
             json={
                 "user": {
                     "user_id": "999" if failure == "subject" else subject,
-                    "email": auth_api.email,
                 }
             },
         )
@@ -442,6 +441,10 @@ async def test_vk_login(auth_api: AuthAPI, failure: str | None) -> None:
     login = await auth_api.client.post("/api/v1/auth/oauth/vk/complete", json={"code": code})
     assert login.status_code == 200, login.text
     user_id = decode_access_token(login.json()["access_token"], auth_api.settings).sub
+    profile = await auth_api.client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"}
+    )
+    assert profile.status_code == 200 and profile.json()["email"] is None
     async with auth_api.engine.connect() as connection:
         assert (
             await connection.scalar(

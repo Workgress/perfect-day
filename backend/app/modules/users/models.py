@@ -23,7 +23,7 @@ class ChronotypeSource(enum.StrEnum):
 class User(UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
-    email: Mapped[str] = mapped_column(CITEXT, unique=True)
+    email: Mapped[str | None] = mapped_column(CITEXT, unique=True)
     password_hash: Mapped[str | None]
     oauth_verification_binding_hash: Mapped[str | None] = mapped_column(String(64))
     is_email_verified: Mapped[bool] = mapped_column(default=False, server_default=text("false"))

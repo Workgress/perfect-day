@@ -107,17 +107,64 @@ async def test_provider_login_without_mailbox_confirmation(
 
 
 @pytest.mark.parametrize("provider", ["google", "yandex"])
-async def test_missing_email_does_not_create_partial_account(
+async def test_provider_without_email_can_add_and_confirm_email(
     auth_api: AuthAPI, signing_key: rsa.RSAPrivateKey, provider: str
 ) -> None:
-    response, _ = await first_login(
-        auth_api, signing_key, provider, provider_data={"email": None, "default_email": None}
+    data = {"email": None, "default_email": None}
+    response, subject = await first_login(auth_api, signing_key, provider, provider_data=data)
+    assert response.status_code == 200, response.text
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    client = auth_api.client
+    methods = "/api/v1/auth/methods"
+    before = (await client.get(methods, headers=headers)).json()
+    assert before["providers"] == [provider] and before["email"] is None
+    assert (await client.delete(f"{methods}/{provider}", headers=headers)).status_code == 409
+    repeat, _ = await first_login(
+        auth_api, signing_key, provider, subject=subject, provider_data=data
     )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "OAUTH_EMAIL_REQUIRED"
-    async with auth_api.engine.connect() as connection:
-        assert await connection.scalar(select(func.count()).select_from(User)) == 0
-        assert await connection.scalar(select(func.count()).select_from(ExternalIdentity)) == 0
+    assert decode_access_token(repeat.json()["access_token"], auth_api.settings).sub == (
+        decode_access_token(response.json()["access_token"], auth_api.settings).sub
+    )
+    assert not auth_api.publisher.messages
+    requested = await client.post(
+        "/api/v1/auth/email/link", headers=headers, json={"email": auth_api.email}
+    )
+    assert requested.status_code == 202
+    token = auth_api.publisher.messages[-1][1]
+    assert (await client.get(methods, headers=headers)).json()["email"] is None
+    assert (await auth_api.verify(token)).status_code == 400
+    other, _ = await first_login(auth_api, signing_key, provider, provider_data=data)
+    other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
+    path = "/api/v1/auth/email/confirm"
+    assert (
+        await client.post(path, headers=other_headers, json={"token": token})
+    ).status_code == 400
+    assert (await client.post(path, headers=headers, json={"token": token})).status_code == 204
+    assert (await client.post(path, headers=headers, json={"token": token})).status_code == 400
+    after = (await client.get(methods, headers=headers)).json()
+    assert after["email"] == auth_api.email and after["email_verified"]
+    assert (await client.delete(f"{methods}/{provider}", headers=headers)).status_code == 409
+    taken = await client.post(
+        "/api/v1/auth/email/link", headers=other_headers, json={"email": auth_api.email}
+    )
+    assert taken.status_code == 409
+    await client.post("/api/v1/auth/password/forgot", json={"email": auth_api.email})
+    reset = await client.post(
+        "/api/v1/auth/password/reset",
+        json={
+            "token": auth_api.publisher.messages[-1][1],
+            "new_password": "Password123",
+        },
+    )
+    assert reset.status_code == 204
+    login = await client.post(
+        "/api/v1/auth/login", data={"username": auth_api.email, "password": "Password123"}
+    )
+    password_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert (
+        await client.delete(f"{methods}/{provider}", headers=password_headers)
+    ).status_code == 204
+    assert (await client.get(methods, headers=password_headers)).json()["providers"] == []
 
 
 async def test_passwordless_login_change_and_initial_password_reset(

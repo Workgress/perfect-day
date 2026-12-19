@@ -88,6 +88,7 @@ class EmailToken(UUIDPkMixin, Base):
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    pending_email: Mapped[str | None]
     purpose: Mapped[EmailTokenPurpose] = mapped_column(
         pg_enum(EmailTokenPurpose, "email_token_purpose")
     )
