@@ -24,7 +24,13 @@ function session() {
 }
 
 function api(
-  options: { failure?: boolean; missing?: boolean; empty?: boolean; system?: boolean } = {},
+  options: {
+    failure?: boolean
+    missing?: boolean
+    empty?: boolean
+    system?: boolean
+    imported?: boolean
+  } = {},
 ) {
   const state = calendarFixture()
   if (options.empty) {
@@ -63,10 +69,24 @@ function api(
         { error: { code: 'INTERNAL_ERROR', message: 'Сервис временно недоступен' } },
         { status: 500 },
       )
-    if (url.pathname.endsWith('/schedule/period'))
-      return Response.json(
-        options.missing || date !== state.date ? missingCalendarFixture(date) : state.response,
-      )
+    if (url.pathname.endsWith('/schedule/period')) {
+      const period =
+        options.missing || date !== state.date ? missingCalendarFixture(date) : state.response
+      if (options.imported)
+        Object.assign(period.days[0], {
+          external_events: [
+            {
+              id: 'external',
+              provider: 'google',
+              title: 'Звонок',
+              is_busy: true,
+              start_at: date + 'T12:45:00Z',
+              end_at: date + 'T13:00:00Z',
+            },
+          ],
+        })
+      return Response.json(period)
+    }
     if (url.pathname.endsWith('/tasks'))
       return Response.json({
         items: date === state.date ? state.tasks : [],
@@ -82,6 +102,12 @@ function api(
 
 describe('calendar day schedule', () => {
   beforeEach(session)
+  it.each([true, false])('opens an imported event when missing plan is %s', async (missing) => {
+    api({ missing, imported: true })
+    renderWithProviders(<CalendarDayView date="2026-11-11" now={now} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Звонок.*17:45–18:00/ }))
+    expect(screen.getByRole('dialog', { name: 'Звонок' })).toHaveTextContent('Google Календарь')
+  })
   it('renders compact event rows, system blocks and current time without the former timeline', async () => {
     const { request } = api()
     renderWithProviders(<CalendarDayView date="2026-11-11" now={now} />)

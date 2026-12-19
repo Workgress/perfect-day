@@ -1,6 +1,15 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { taskSessionRequest } from '@/pages/today/taskSessionRequest'
+import { CalendarImportDialog } from '@/pages/today/CalendarImportDialog'
+import { localDate } from '@/shared/lib/dateTime'
+import {
+  calendarNames,
+  formatImportTime,
+  readLastImport,
+  saveLastImport,
+} from '@/shared/model/calendarImport'
+import { useSessionStore } from '@/stores/session'
 import {
   completeGoogleCalendar,
   connectYandexCalendar,
@@ -18,7 +27,6 @@ import { CalendarConnectionDialog } from './CalendarConnectionDialog'
 import { SettingsAsset } from './SettingsAsset'
 import styles from './SettingsPage.module.css'
 
-const names = { google: 'Google Календарь', yandex: 'Яндекс Календарь' }
 const statuses = {
   connected: 'Подключён',
   disconnected: 'Не подключён',
@@ -26,7 +34,9 @@ const statuses = {
   not_configured: 'Сервис не настроен',
 }
 
-type Dialog = { kind: 'connect' | 'disconnect'; provider: CalendarProvider }
+type Dialog =
+  | { kind: 'connect' | 'disconnect'; provider: CalendarProvider }
+  | { kind: 'import'; provider: CalendarProvider; date: string }
 
 export function CalendarConnections({
   generation,
@@ -36,6 +46,8 @@ export function CalendarConnections({
   unsaved: boolean
 }) {
   const client = useQueryClient()
+  const userId = useSessionStore((state) => state.user?.id)
+  const timezone = useSessionStore((state) => state.timezone)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [busy, setBusy] = useState<CalendarProvider | null>(null)
   const [error, setError] = useState('')
@@ -58,6 +70,10 @@ export function CalendarConnections({
       if (typeof result === 'string') {
         window.location.assign(result)
         return
+      }
+      if (result === undefined) {
+        saveLastImport(userId, provider, null)
+        client.removeQueries({ queryKey: ['calendar-selection', generation, provider] })
       }
       setDialog(null)
       void client.invalidateQueries({ queryKey: scheduleKeys.all(generation) })
@@ -116,7 +132,8 @@ export function CalendarConnections({
         <p role="status">Загружаем календари…</p>
       ) : (
         connections.data.map(({ provider, status }) => {
-          const name = names[provider]
+          const name = calendarNames[provider]
+          const lastImport = status === 'connected' && readLastImport(userId, provider)
           const reconnect = status === 'needs_reconnect'
           const label = reconnect ? 'Переподключить' : 'Подключить'
           return (
@@ -132,9 +149,29 @@ export function CalendarConnections({
                       ? 'Отключаем…'
                       : 'Подключаем…'
                     : statuses[status]}
+                  {lastImport && !busy && (
+                    <span>
+                      {' '}
+                      · Импорт в этом браузере{' '}
+                      <time dateTime={lastImport}>{formatImportTime(lastImport, timezone)}</time>
+                    </span>
+                  )}
                 </p>
               </div>
               <div className={styles.calendarConnect}>
+                {status === 'connected' && (
+                  <Button
+                    variant="secondary"
+                    size="s"
+                    disabled={!!busy}
+                    aria-label={'Импортировать события · ' + name}
+                    onClick={() =>
+                      open({ kind: 'import', provider, date: localDate(new Date(), timezone) })
+                    }
+                  >
+                    Импортировать
+                  </Button>
+                )}
                 {status !== 'connected' && (
                   <Button
                     variant="secondary"
@@ -163,22 +200,31 @@ export function CalendarConnections({
         })
       )}
       {!dialog && error && <FormMessage>{error}</FormMessage>}
-      {dialog && (
-        <CalendarConnectionDialog
-          name={names[dialog.provider]}
-          disconnect={dialog.kind === 'disconnect'}
-          busy={!!busy}
-          error={error}
-          onClose={() => {
-            setDialog(null)
-            setError('')
-          }}
-          onSubmit={(login, password) => {
-            if (dialog.kind === 'disconnect')
-              void run(dialog.provider, (signal) => disconnectCalendar(dialog.provider, signal))
-            else void run('yandex', (signal) => connectYandexCalendar(login, password, signal))
-          }}
+      {dialog?.kind === 'import' ? (
+        <CalendarImportDialog
+          source={dialog.provider}
+          date={dialog.date}
+          generation={generation}
+          onClose={() => setDialog(null)}
         />
+      ) : (
+        dialog && (
+          <CalendarConnectionDialog
+            name={calendarNames[dialog.provider]}
+            disconnect={dialog.kind === 'disconnect'}
+            busy={!!busy}
+            error={error}
+            onClose={() => {
+              setDialog(null)
+              setError('')
+            }}
+            onSubmit={(login, password) => {
+              if (dialog.kind === 'disconnect')
+                void run(dialog.provider, (signal) => disconnectCalendar(dialog.provider, signal))
+              else void run('yandex', (signal) => connectYandexCalendar(login, password, signal))
+            }}
+          />
+        )
       )}
     </div>
   )

@@ -1,3 +1,12 @@
+.importRange {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  gap: 12px;
+}
+.importRange input {
+  min-width: 0;
+  width: 100%;
+}
 .calendarChoice {
   display: flex;
   align-items: center;

@@ -8,7 +8,8 @@ import { BIORHYTHM_CYCLES, type BiorhythmCycle } from '@/shared/model/biorhythm'
 import { TASK_TYPES, type Task } from '@/shared/model/task'
 import { Button } from '@/shared/ui/button/Button'
 import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
-import { CheckIcon, LockIcon, PlusIcon, SparklesIcon } from '@/shared/ui/icon/icons'
+import { CalendarIcon, CheckIcon, LockIcon, PlusIcon, SparklesIcon } from '@/shared/ui/icon/icons'
+import { ImportedEventButton } from '@/pages/today/ImportedEventCard'
 import { SYSTEM_SLOT_LABELS, timelineClock, timelineDuration } from '@/pages/today/timelineModel'
 import { CalendarTaskButton } from './CalendarTaskButton'
 import { calendarDateLabel } from './calendarNavigation'
@@ -18,7 +19,8 @@ import { calendarCriticalLabel, useCalendarCriticalDays } from './useCalendarCri
 import {
   decimalHours,
   WEEK_PIXELS_PER_MINUTE,
-  weekIntervalStyle,
+  layoutWeekRows,
+  timedEvents,
   weekMinute,
   weekTimeRange,
   weekNonWorkingIntervals,
@@ -78,6 +80,12 @@ export function CalendarWeekView({
     user?.workEnd,
   )
   const currentTimezone = state.days.find((day) => day.date === today)?.data?.timezone ?? timezone
+  const allDayCount = Math.max(
+    0,
+    ...state.days.map(
+      (day) => day.data?.external_events?.filter((event) => !event.start_at).length ?? 0,
+    ),
+  )
   const currentMinute = weekMinute(now.toISOString(), today, currentTimezone)
   const nowTop = (currentMinute - range.start) * WEEK_PIXELS_PER_MINUTE
   const showNow =
@@ -144,6 +152,7 @@ export function CalendarWeekView({
           style={
             {
               '--week-height': `${range.height}px`,
+              '--all-day-height': `${Math.min(allDayCount, 3) * 36}px`,
             } as CSSProperties
           }
         >
@@ -176,7 +185,7 @@ export function CalendarWeekView({
             const taskMap = new Map(day.tasks.map((task) => [task.id, task]))
             const placed = new Set(data?.schedule?.slots.map((slot) => slot.task_id))
             const unplaced = day.tasks.filter((task) => !placed.has(task.id))
-            const rows =
+            const planned =
               data?.status === 'saved'
                 ? [
                     ...data.schedule.slots.map((slot) => ({
@@ -190,8 +199,27 @@ export function CalendarWeekView({
                       task: undefined,
                       is_pinned: false,
                     })),
-                  ].sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
+                  ]
                 : []
+            const allDay = data?.external_events?.filter((event) => !event.start_at) ?? []
+            const rows = data
+              ? layoutWeekRows(
+                  [
+                    ...planned,
+                    ...timedEvents(data).map((event) => ({
+                      id: 'event-' + event.id,
+                      kind: 'event' as const,
+                      event,
+                      task: undefined,
+                      is_pinned: false,
+                      start_at: event.start_at,
+                      end_at: event.end_at,
+                    })),
+                  ],
+                  data,
+                  range.start,
+                )
+              : []
             const available = !state.loading && !state.error && !day.loading && !day.error
             return (
               <section
@@ -261,6 +289,22 @@ export function CalendarWeekView({
                     </Link>
                   ) : null}
                 </div>
+                {allDayCount > 0 && (
+                  <div className={styles.allDay}>
+                    {allDay.map((event) => (
+                      <ImportedEventButton
+                        key={event.id}
+                        event={event}
+                        date={day.date}
+                        timezone={data?.timezone ?? timezone}
+                        className={styles.interval}
+                      >
+                        <span className={styles.title}>{event.title || 'Без названия'}</span>
+                        <CalendarIcon size={12} />
+                      </ImportedEventButton>
+                    ))}
+                  </div>
+                )}
                 <div className={styles.body}>
                   {weekNonWorkingIntervals(day.date, user, range).map((interval) => (
                     <div
@@ -284,36 +328,34 @@ export function CalendarWeekView({
                         Повторить
                       </Button>
                     </div>
-                  ) : data?.status === 'missing' ? (
+                  ) : data?.status === 'missing' && !data.external_events?.length ? (
                     <p className={styles.message}>План не сохранён</p>
-                  ) : data?.status === 'saved' ? (
+                  ) : data ? (
                     <>
                       <ol className={styles.intervals} aria-label={`Интервалы: ${label}`}>
-                        {rows.map((row) => {
+                        {rows.map(({ row, geometry, lane, lanes }) => {
                           const title =
-                            row.kind === 'free'
-                              ? 'Свободно'
-                              : (row.task?.title ??
-                                SYSTEM_SLOT_LABELS[row.kind as keyof typeof SYSTEM_SLOT_LABELS])
+                            row.kind === 'event'
+                              ? row.event.title || 'Без названия'
+                              : row.kind === 'free'
+                                ? 'Свободно'
+                                : (row.task?.title ??
+                                  SYSTEM_SLOT_LABELS[row.kind as keyof typeof SYSTEM_SLOT_LABELS])
                           const time = `${timelineClock(Date.parse(row.start_at), data.timezone)}–${timelineClock(Date.parse(row.end_at), data.timezone)}`
-                          const geometry = weekIntervalStyle(
-                            row,
-                            day.date,
-                            data.timezone,
-                            range.start,
-                          )
                           const duration = timelineDuration(geometry.duration)
                           const Marker =
-                            row.task?.status === 'done'
-                              ? CheckIcon
-                              : row.is_pinned
-                                ? LockIcon
-                                : Date.parse(row.end_at) > now.getTime() &&
-                                    !row.task?.actual_start &&
-                                    row.kind !== 'lunch' &&
-                                    row.kind !== 'history'
-                                  ? SparklesIcon
-                                  : null
+                            row.kind === 'event'
+                              ? CalendarIcon
+                              : row.task?.status === 'done'
+                                ? CheckIcon
+                                : row.is_pinned
+                                  ? LockIcon
+                                  : Date.parse(row.end_at) > now.getTime() &&
+                                      !row.task?.actual_start &&
+                                      row.kind !== 'lunch' &&
+                                      row.kind !== 'history'
+                                    ? SparklesIcon
+                                    : null
                           const content =
                             row.kind === 'free' ? (
                               <>
@@ -339,7 +381,16 @@ export function CalendarWeekView({
                             <li
                               key={row.id}
                               className={styles.row}
-                              style={{ top: geometry.top, height: geometry.height }}
+                              style={{
+                                top: geometry.top,
+                                height: geometry.height,
+                                left:
+                                  lanes > 1 ? `calc(${(100 * lane) / lanes}% + 2px)` : undefined,
+                                right:
+                                  lanes > 1
+                                    ? `calc(${(100 * (lanes - lane - 1)) / lanes}% + 2px)`
+                                    : undefined,
+                              }}
                               data-size={
                                 geometry.duration < 20
                                   ? 'tiny'
@@ -351,7 +402,16 @@ export function CalendarWeekView({
                               }
                               data-week-start={row.start_at}
                             >
-                              {row.task ? (
+                              {row.kind === 'event' ? (
+                                <ImportedEventButton
+                                  event={row.event}
+                                  date={day.date}
+                                  timezone={data.timezone}
+                                  className={styles.interval}
+                                >
+                                  {content}
+                                </ImportedEventButton>
+                              ) : row.task ? (
                                 <CalendarTaskButton
                                   task={row.task}
                                   onSelect={onTaskSelect}
@@ -377,7 +437,10 @@ export function CalendarWeekView({
                           )
                         })}
                       </ol>
-                      {!rows.length && !data.occupancy.capacity_min ? (
+                      {!rows.length &&
+                      !allDay.length &&
+                      data.status === 'saved' &&
+                      !data.occupancy.capacity_min ? (
                         <p className={styles.message}>Нет доступных рабочих часов</p>
                       ) : null}
                     </>

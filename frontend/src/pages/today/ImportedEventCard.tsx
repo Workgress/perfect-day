@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExternalEvent } from '@/shared/model/schedule'
 import { CalendarIcon, XIcon } from '@/shared/ui/icon/icons'
@@ -16,6 +16,27 @@ type Props = {
 }
 
 export function ImportedEventCard({ event, timezone, date, placement }: Props) {
+  const Tag = placement ? 'li' : 'div'
+  return (
+    <Tag
+      className={placement ? styles.slot : styles.inlineEvent}
+      data-kind="event"
+      data-type="routine"
+      data-size={placement && placement.height >= 62 ? 'regular' : 'compact'}
+      style={placement}
+    >
+      <ImportedEventButton event={event} date={date} timezone={timezone} className={styles.card} />
+    </Tag>
+  )
+}
+
+export function ImportedEventButton({
+  event,
+  timezone,
+  date,
+  className,
+  children,
+}: Omit<Props, 'placement'> & { className: string; children?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const title = event.title || 'Без названия'
   const source = event.provider === 'google' ? 'Google Календарь' : 'Яндекс Календарь'
@@ -30,20 +51,14 @@ export function ImportedEventCard({ event, timezone, date, placement }: Props) {
       ? timelineDuration(Math.round((end - start) / 60000))
       : ''
   const meta = duration ? time + ' · ' + duration : time
-  const wrapper = placement ? styles.slot : styles.inlineEvent
-  const Tag = placement ? 'li' : 'div'
   return (
-    <Tag
-      className={wrapper}
-      data-kind="event"
-      data-type="routine"
-      data-selected={open || undefined}
-      data-size={placement && placement.height >= 62 ? 'regular' : 'compact'}
-      style={placement}
-    >
+    <>
       <button
         type="button"
-        className={styles.card}
+        className={className}
+        data-selected={open || undefined}
+        data-type="routine"
+        data-kind="event"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={[title, meta, source].join('. ')}
@@ -51,14 +66,18 @@ export function ImportedEventCard({ event, timezone, date, placement }: Props) {
         data-event-trigger
         onClick={() => setOpen(true)}
       >
-        <span className={styles.cardContent}>
-          <span className={styles.cardTitle}>{title}</span>
-          <span className={styles.cardMeta}>
-            {meta}
-            <span className={styles.cardType}> · {source}</span>
-          </span>
-        </span>
-        <CalendarIcon size={14} />
+        {children ?? (
+          <>
+            <span className={styles.cardContent}>
+              <span className={styles.cardTitle}>{title}</span>
+              <span className={styles.cardMeta}>
+                {meta}
+                <span className={styles.cardType}> · {source}</span>
+              </span>
+            </span>
+            <CalendarIcon size={14} />
+          </>
+        )}
       </button>
       {open && (
         <EventDetails
@@ -72,7 +91,7 @@ export function ImportedEventCard({ event, timezone, date, placement }: Props) {
           onClose={() => setOpen(false)}
         />
       )}
-    </Tag>
+    </>
   )
 }
 

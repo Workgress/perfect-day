@@ -1,5 +1,6 @@
 import { localDateTime } from '@/shared/lib/dateTime'
 import type { CalendarDay, CalendarInterval } from '@/shared/model/calendar'
+import type { ExternalEvent } from '@/shared/model/schedule'
 import { calendarDateLabel, calendarPeriodLabel } from './calendarNavigation'
 import type { SessionUser } from '@/stores/session'
 
@@ -62,18 +63,25 @@ export function weekIntervalBounds(interval: CalendarInterval, date: string, tim
         : start + (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / 60_000,
   }
 }
+export function timedEvents(day: CalendarDay) {
+  return (day.external_events ?? []).filter(
+    (event): event is ExternalEvent & CalendarInterval =>
+      event.start_at !== null && event.end_at !== null,
+  )
+}
+
 export function weekTimeRange(
   days: (CalendarDay | undefined)[],
   workStart = '08:00',
   workEnd = '18:00',
 ) {
-  const intervals = days.flatMap((day) =>
-    day?.status === 'saved'
-      ? [...day.schedule.slots, ...day.free_windows].map((interval) =>
-          weekIntervalBounds(interval, day.date, day.timezone),
-        )
-      : [],
-  )
+  const intervals = days.flatMap((day) => {
+    if (!day) return []
+    const saved = day.status === 'saved' ? [...day.schedule.slots, ...day.free_windows] : []
+    return [...saved, ...timedEvents(day)].map((interval) =>
+      weekIntervalBounds(interval, day.date, day.timezone),
+    )
+  })
   const start = Math.max(
     0,
     Math.floor(
@@ -100,12 +108,42 @@ export function weekIntervalStyle(
   start: number,
 ) {
   const bounds = weekIntervalBounds(interval, date, timezone)
-  const duration = bounds.end - bounds.start
+  const visibleStart = Math.max(0, bounds.start)
+  const duration = Math.min(1440, bounds.end) - visibleStart
   return {
     duration: (Date.parse(interval.end_at) - Date.parse(interval.start_at)) / 60_000,
-    top: (bounds.start - start) * WEEK_PIXELS_PER_MINUTE + 2,
+    top: (visibleStart - start) * WEEK_PIXELS_PER_MINUTE + 2,
     height: Math.max(2, duration * WEEK_PIXELS_PER_MINUTE - 4),
   }
+}
+export function layoutWeekRows<T extends CalendarInterval>(
+  rows: T[],
+  day: CalendarDay,
+  start: number,
+) {
+  const sorted = rows
+    .map((row) => ({
+      row,
+      geometry: weekIntervalStyle(row, day.date, day.timezone, start),
+      lane: 0,
+      lanes: 1,
+    }))
+    .sort((a, b) => a.geometry.top - b.geometry.top)
+  const ends: number[] = []
+  let first = 0
+  for (let i = 0; i < sorted.length; i++) {
+    const item = sorted[i]
+    if (ends.every((end) => end <= item.geometry.top)) {
+      first = i
+      ends.length = 0
+    }
+    const lane = ends.findIndex((end) => end <= item.geometry.top)
+    item.lane = lane < 0 ? ends.length : lane
+    ends[item.lane] = item.geometry.top + item.geometry.height
+    if (lane < 0) for (let j = first; j < i; j++) sorted[j].lanes = ends.length
+    item.lanes = ends.length
+  }
+  return sorted
 }
 export function decimalHours(minutes: number) {
   return `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(minutes / 60)} ч`

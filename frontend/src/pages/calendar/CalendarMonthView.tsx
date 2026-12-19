@@ -63,14 +63,18 @@ export function CalendarMonthView({
               year: 'numeric',
             })
             const tasksKnown = !state.loading && !state.error && !day.loading && !day.error
-            const hasTasks = tasksKnown && day.tasks.length > 0
+            const eventCount = day.data?.external_events?.length ?? 0
+            const hasTasks = tasksKnown && (day.tasks.length > 0 || eventCount > 0)
             const mark = marks.get(day.date)
             const description = [
               tasksKnown
                 ? day.tasks.length
                   ? `Есть задачи: ${day.tasks.length}`
-                  : 'Нет задач'
+                  : eventCount
+                    ? ''
+                    : 'Нет задач'
                 : 'Задачи не загружены',
+              eventCount ? 'Событий календаря — ' + eventCount : '',
               mark ? calendarCriticalLabel(mark) : '',
             ]
               .filter(Boolean)
@@ -110,7 +114,11 @@ export function CalendarMonthView({
       </div>
       <div className={styles.legend} aria-label="Обозначения календаря">
         <TaskMarker />
-        <span>Есть задачи</span>
+        <span>
+          {state.days.some((day) => day.data?.external_events?.length)
+            ? 'Есть задачи или события'
+            : 'Есть задачи'}
+        </span>
         <i className={styles.diamond} aria-hidden="true" />
         <span>Отметка у нуля</span>
       </div>

@@ -3,6 +3,7 @@ import type { Task } from '@/shared/model/task'
 import { Button } from '@/shared/ui/button/Button'
 import { LoadingState } from '@/shared/ui/loading-state/LoadingState'
 import { TaskDayList } from '@/pages/today/TaskDayList'
+import { ImportedEventCard } from '@/pages/today/ImportedEventCard'
 import { useCalendarDay } from './useCalendarDay'
 import { CalendarDayAgenda } from './CalendarDayAgenda'
 import styles from './CalendarPage.module.css'
@@ -40,10 +41,23 @@ export function CalendarDayView({
     return (
       <>
         <CalendarCriticalNotice date={date} />
-        <section className={styles.requestState} role="status">
-          <h2 className="text-heading">План на этот день ещё не сохранён</h2>
-          <p>Занятость и свободные интервалы появятся после составления расписания.</p>
-        </section>
+        {data.external_events?.length ? (
+          <section aria-label="События календаря">
+            {data.external_events.map((event) => (
+              <ImportedEventCard
+                key={event.id}
+                event={event}
+                date={date}
+                timezone={data.timezone}
+              />
+            ))}
+          </section>
+        ) : (
+          <section className={styles.requestState} role="status">
+            <h2 className="text-heading">План на этот день ещё не сохранён</h2>
+            <p>Занятость и свободные интервалы появятся после составления расписания.</p>
+          </section>
+        )}
         <TaskDayList
           title="Задачи на этот день"
           tasks={state.tasks}

@@ -15,20 +15,24 @@ export function getProviderCalendars(provider: CalendarProvider, signal: AbortSi
   })
 }
 
-export function importCalendarDay(
+export type CalendarImportResult = {
+  imported_at: string
+  events_upserted: number
+  events_removed: number
+}
+
+export function importCalendarEvents(
   provider: CalendarProvider,
   ids: string[],
-  date: string,
+  from: string,
+  to: string,
   signal: AbortSignal,
 ) {
-  return http<{ events_upserted: number; events_removed: number }>(
-    root + '/' + provider + '/import',
-    {
-      method: 'POST',
-      body: { calendar_ids: ids, from: date, to: date },
-      signal,
-    },
-  )
+  return http<CalendarImportResult>(root + '/' + provider + '/import', {
+    method: 'POST',
+    body: { calendar_ids: ids, from, to },
+    signal,
+  })
 }
 
 export function getCalendarConnections(signal: AbortSignal) {

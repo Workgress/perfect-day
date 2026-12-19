@@ -300,7 +300,8 @@
 button.card:hover {
   border-color: var(--slot-color);
 }
-.slot[data-selected='true'] .card {
+.slot[data-selected='true'] .card,
+.card[data-selected='true'] {
   outline: 2px solid var(--slot-color);
   outline-offset: 0;
 }

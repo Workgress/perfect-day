@@ -109,6 +109,7 @@ export function TodayTimeline({
       )}
       {importDate && (
         <CalendarImportDialog
+          onSettings={() => navigate(paths.settings + '#settings-integrations')}
           date={importDate}
           generation={generation}
           onClose={() => setImportDate(undefined)}
