@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTaskDialog } from './useTaskDialog'
+import { XIcon } from '@/shared/ui/icon/icons'
 import styles from './ActionConfirmation.module.css'
 
 export function ActionConfirmation({
@@ -9,12 +10,16 @@ export function ActionConfirmation({
   onClose,
   busy = false,
   wide = false,
+  headerIcon,
+  returnFocusSelector = '[data-task-details-trigger]',
 }: {
   title: string
   children: ReactNode
   onClose: () => void
   busy?: boolean
   wide?: boolean
+  headerIcon?: ReactNode
+  returnFocusSelector?: string
 }) {
   const id = useId()
   const close = () => {
@@ -22,7 +27,7 @@ export function ActionConfirmation({
   }
   const { dialogRef, onKeyDown } = useTaskDialog(
     close,
-    '[data-task-details-trigger]',
+    returnFocusSelector,
     '[data-confirm-cancel]',
   )
   return createPortal(
@@ -55,7 +60,23 @@ export function ActionConfirmation({
           close()
       }}
     >
-      <h2 id={id}>{title}</h2>
+      {headerIcon ? (
+        <header className={styles.iconHeading}>
+          <span className={styles.headingIcon}>{headerIcon}</span>
+          <h2 id={id}>{title}</h2>
+          <button
+            type="button"
+            className={styles.close}
+            aria-label="Закрыть"
+            onClick={close}
+            disabled={busy}
+          >
+            <XIcon size={18} />
+          </button>
+        </header>
+      ) : (
+        <h2 id={id}>{title}</h2>
+      )}
       {children}
     </dialog>,
     document.body,

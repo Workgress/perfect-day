@@ -81,7 +81,7 @@ export function useTimelineDrag({
       setAnnouncement(placement.error)
       return
     }
-    setAnnouncement('Сохраняем новое время и закрепляем задачу…')
+    setAnnouncement('Сохраняем новое время…')
     void onMove?.(currentTask, day.date, new Date(placement.start).toISOString())
   }
   const updatePointer = useEffectEvent(() => {

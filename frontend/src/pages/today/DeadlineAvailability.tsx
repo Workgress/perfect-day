@@ -5,7 +5,7 @@ import { isCalendarDate, resolveLocalDateTime } from '@/shared/lib/dateTime'
 import { useSessionStore } from '@/stores/session'
 import type { SavedSchedule } from '@/shared/model/schedule'
 import type { TaskFormContext } from './taskFormModel'
-import { nextTaskDays } from './taskTimeOptions'
+import { isWorkingDay, nextTaskDays } from './taskTimeOptions'
 import { taskSessionRequest } from './taskSessionRequest'
 import styles from './DeadlineAvailability.module.css'
 
@@ -17,6 +17,7 @@ export function hasDeadlineWindow(
   now: number,
 ) {
   return days.some(({ date, schedule }) => {
+    if (!isWorkingDay(date, context.workDays)) return false
     const open = resolveLocalDateTime(`${date}T${context.workStart}`, context.timezone)
     const close = resolveLocalDateTime(`${date}T${context.workEnd}`, context.timezone)
     if (open.status !== 'valid' || close.status !== 'valid') return true // Unknown must not become a false warning.
@@ -99,11 +100,7 @@ export function DeadlineAvailability({
       <p>
         До указанного срока нет свободного окна на {duration} мин. Уточните срок или длительность.
       </p>
-      <p>
-        При сохранении планировщик проверит возможность сдвинуть незакреплённые задачи или перенести
-        новую задачу на другой день до срока. Если подходящего окна не найдётся, задача останется
-        без времени с пояснением.
-      </p>
+      <p>Если в выбранный день нет подходящего окна, задача сохранится без времени.</p>
     </section>
   )
 }

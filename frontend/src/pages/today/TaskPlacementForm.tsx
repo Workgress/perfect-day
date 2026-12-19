@@ -60,7 +60,7 @@ export function TaskPlacementForm({
         value={value}
         disabled={busy}
         error={error}
-        hint={hint ?? `Часовой пояс: ${timezone}. После переноса время будет закреплено.`}
+        hint={hint ?? `Часовой пояс: ${timezone}. При переносе статус закрепления не изменится.`}
         onChange={(event) => {
           setValue(event.target.value)
           setError('')

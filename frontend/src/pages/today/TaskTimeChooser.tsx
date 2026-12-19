@@ -19,7 +19,7 @@ import { ClockIcon, ChevronRightIcon, XIcon } from '@/shared/ui/icon/icons'
 import { taskSessionRequest } from './taskSessionRequest'
 import { useTaskDialog } from './useTaskDialog'
 import type { TaskFormContext } from './taskFormModel'
-import { nextTaskDays, taskTimeLabel, taskTimeOptions } from './taskTimeOptions'
+import { dayOffMessage, nextTaskDays, taskTimeLabel, taskTimeOptions } from './taskTimeOptions'
 import styles from './TaskTimeChooser.module.css'
 
 type Props = {
@@ -167,6 +167,7 @@ function TimeChoices({
         (option) => localDateTime(new Date(option.start), context.timezone) === selectedStart,
       ))
   const [manualDate = '', manualTime = ''] = manualValue.split('T')
+  const dayOff = dayOffMessage(manual ? manualDate : first, context.workDays)
   const apply = () => {
     if (canSelect) {
       onSelect(chosen)
@@ -204,6 +205,11 @@ function TimeChoices({
           <XIcon />
         </Button>
       </header>
+      {dayOff ? (
+        <p className={styles.notice} role="status">
+          {dayOff}
+        </p>
+      ) : null}
       {query.isPending ? (
         <p role="status" className={styles.caption}>
           Ищем свободные окна…
@@ -269,7 +275,7 @@ function TimeChoices({
         <ClockIcon size={20} />
         <span>
           <span className={styles.optionTitle}>Указать время вручную</span>
-          <span className={styles.caption}>Задача закрепится, остальной день подстроится</span>
+          <span className={styles.caption}>Закрепить время можно отдельно в форме задачи</span>
         </span>
         <ChevronRightIcon size={16} />
       </button>
@@ -292,8 +298,7 @@ function TimeChoices({
         </div>
       ) : null}
       <p className={styles.caption}>
-        Выбранное время будет закреплено. При добавлении проверим доступность ещё раз. Часовой пояс:{' '}
-        {context.timezone}.
+        При добавлении проверим доступность ещё раз. Часовой пояс: {context.timezone}.
       </p>
       <Button className={styles.confirm} disabled={!canSelect} onClick={apply}>
         {valid ? `Выбрать ${chosen.slice(11)}` : 'Выбрать время'}

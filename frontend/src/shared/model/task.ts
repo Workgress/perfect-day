@@ -29,18 +29,16 @@ export type TaskFields = {
 export type TaskPlacement =
   { is_pinned: false; pinned_start: null } | { is_pinned: true; pinned_start: string }
 
-/** Placement is saved through separate commands, never through CRUD payloads. */
-export type TaskDraft = TaskFields & TaskPlacement
+export type TaskDraft = TaskFields & TaskPlacement & { start_at?: string }
 
-/** POST /tasks: placement, status and timestamps are read-only. */
-export type TaskCreateRequest = Pick<
-  TaskFields,
-  'title' | 'type' | 'duration_min' | 'planned_date'
-> &
+type TaskWriteFields = Pick<TaskFields, 'title' | 'type' | 'duration_min' | 'planned_date'> &
   Partial<Pick<TaskFields, 'description' | 'priority' | 'deadline'>>
 
+export type TaskCreateRequest = TaskWriteFields &
+  ({ start_at: string; schedule_version: number } | { start_at?: never; schedule_version?: never })
+
 /** Omitted fields are unchanged; null clears a nullable field. */
-export type TaskUpdateRequest = Partial<TaskCreateRequest> & { version: number }
+export type TaskUpdateRequest = Partial<TaskWriteFields> & { version: number }
 
 /** Local preview callback; convert to TaskUpdateRequest before sending to the API. */
 export type TaskDraftUpdate = Partial<TaskDraft> & { version: number }

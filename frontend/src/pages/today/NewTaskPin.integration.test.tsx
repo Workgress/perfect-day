@@ -38,6 +38,7 @@ function setup({ mobile = false, autoDate = fixture.date, missingTarget = false 
   }
   const state = {
     task: null as Task | null,
+    createError: '',
     pinError: '',
     planFailure: false,
     losePinResponse: false,
@@ -50,6 +51,7 @@ function setup({ mobile = false, autoDate = fixture.date, missingTarget = false 
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : {}
     if (url.pathname.endsWith('/tasks') && method === 'POST') {
+      if (state.createError) return fail(state.createError)
       state.task = {
         ...fixture.tasks[2],
         ...body,
@@ -129,7 +131,7 @@ function setup({ mobile = false, autoDate = fixture.date, missingTarget = false 
   return { state, plans, client, router, generation, writes, request }
 }
 
-async function fill(time = '11:00') {
+async function fill(time = '11:00', pin = true) {
   await userEvent.type(
     screen.getByRole('textbox', { name: 'Название' }),
     'Задача в выбранное время',
@@ -141,14 +143,47 @@ async function fill(time = '11:00') {
   await userEvent.click(screen.getByRole('button', { name: /Указать время вручную/ }))
   fireEvent.change(screen.getByLabelText('Время начала'), { target: { value: time } })
   await userEvent.click(screen.getByRole('button', { name: `Выбрать ${time}` }))
+  if (pin) await userEvent.click(screen.getByRole('switch', { name: 'Закрепить время' }))
 }
 
-describe('create a task with a pinned start', () => {
+describe('create a task with a selected start', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-11T04:42:00Z'))
   })
   afterEach(() => vi.useRealTimers())
+
+  it('explains a disabled Saturday and accepts a 19:00 workout once Saturday is enabled', async () => {
+    vi.setSystemTime(new Date('2026-12-19T13:25:00Z'))
+    const { client, writes } = setup({ autoDate: '2026-12-19' })
+    const user = {
+      ...useSessionStore.getState().user!,
+      workEnd: '23:55',
+      workDays: [1, 2, 3, 4, 5],
+    }
+    act(() => useSessionStore.setState({ user }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Название' }), 'Тренировка')
+    await userEvent.click(screen.getByRole('radio', { name: 'Физическая' }))
+    await userEvent.click(screen.getByRole('radio', { name: '45 мин' }))
+    await userEvent.click(screen.getByRole('button', { name: /Ещё:|Дополнительно/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Желаемое время/ }))
+    expect(screen.getByText(/включите «Сб»/)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: /Указать время вручную/ }))
+    fireEvent.change(screen.getByLabelText('Время начала'), { target: { value: '19:00' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Выбрать 19:00' }))
+    expect(screen.getByText(/включите «Сб»/)).toBeVisible()
+    act(() => useSessionStore.setState({ user: { ...user, workDays: [...user.workDays, 6] } }))
+    expect(screen.queryByText(/включите «Сб»/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Добавить задачу' }))
+    await screen.findByText('План дня')
+    expect(JSON.parse(String(writes()[0][1]?.body))).toMatchObject({
+      type: 'physical',
+      duration_min: 45,
+      planned_date: '2026-12-19',
+      start_at: '2026-12-19T14:00:00.000Z',
+    })
+    client.clear()
+  })
 
   it('cancels the mobile time sheet without closing the task creation dialog', async () => {
     const { client, router } = setup({ mobile: true })
@@ -164,7 +199,7 @@ describe('create a task with a pinned start', () => {
     client.clear()
   })
 
-  it('selects a free interval on another day and creates then pins it after confirmation', async () => {
+  it('selects a free interval on another day without pinning or replanning', async () => {
     const { client, writes } = setup()
     await userEvent.type(screen.getByRole('textbox', { name: 'Название' }), 'Свободное окно')
     await userEvent.click(screen.getByRole('radio', { name: 'Рутина' }))
@@ -175,13 +210,13 @@ describe('create a task with a pinned start', () => {
     await userEvent.click(tomorrow)
     expect(writes()).toHaveLength(0)
     await userEvent.click(screen.getByRole('button', { name: 'Выбрать 08:00' }))
-    expect(screen.getByRole('switch', { name: 'Закрепить время' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Закрепить время' })).not.toBeChecked()
     expect(screen.getByLabelText('Дата начала')).toHaveValue('2026-11-12')
-    await userEvent.click(screen.getByRole('button', { name: 'Добавить и закрепить' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Добавить задачу' }))
     await screen.findByText('План дня')
-    expect(writes()).toHaveLength(2)
-    expect(JSON.parse(String(writes()[0][1]?.body)).planned_date).toBe('2026-11-12')
-    expect(JSON.parse(String(writes()[1][1]?.body))).toMatchObject({
+    expect(writes()).toHaveLength(1)
+    expect(JSON.parse(String(writes()[0][1]?.body))).toMatchObject({
+      schedule_version: 0,
       planned_date: '2026-11-12',
       start_at: '2026-11-12T03:00:00.000Z',
     })
@@ -191,9 +226,9 @@ describe('create a task with a pinned start', () => {
   it('keeps manual entry available when all schedule reads fail', async () => {
     const { client, state, writes } = setup()
     state.planFailure = true
-    await fill()
+    await fill('11:00', false)
     expect(screen.getByLabelText('Время начала')).toHaveValue('11:00')
-    expect(screen.getByRole('switch', { name: 'Закрепить время' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Закрепить время' })).not.toBeChecked()
     expect(writes()).toHaveLength(0)
     client.clear()
   })
@@ -216,7 +251,7 @@ describe('create a task with a pinned start', () => {
       await userEvent.click(screen.getByRole('button', { name: /Указать время вручную/ }))
       fireEvent.change(screen.getByLabelText('Время начала'), { target: { value: '11:00' } })
       await userEvent.click(screen.getByRole('button', { name: 'Выбрать 11:00' }))
-      expect(pin).toBeChecked()
+      expect(pin).not.toBeChecked()
       expect(screen.getByLabelText('Время начала')).toHaveValue('11:00')
       await userEvent.click(screen.getByRole('button', { name: 'Подобрать время автоматически' }))
       expect(pin).not.toBeChecked()
@@ -235,7 +270,7 @@ describe('create a task with a pinned start', () => {
   )
 
   it.each([false, true])(
-    'creates then pins in profile timezone without sending placement fields to CRUD (mobile=%s)',
+    'creates at the selected time and pins only on explicit request (mobile=%s)',
     async (mobile) => {
       const { client, router, writes, generation, state } = setup({ mobile })
       await fill()
@@ -250,6 +285,8 @@ describe('create a task with a pinned start', () => {
         planned_date: fixture.date,
         description: null,
         deadline: null,
+        start_at: start,
+        schedule_version: 6,
       })
       expect(JSON.parse(String(writes()[1][1]?.body))).toEqual({
         planned_date: fixture.date,
@@ -278,6 +315,28 @@ describe('create a task with a pinned start', () => {
     client.clear()
   })
 
+  it('retains the manual time on a conflict and retries without pinning or replanning', async () => {
+    const { client, state, writes } = setup()
+    state.createError = 'INTERVAL_OCCUPIED'
+    await fill('14:00', false)
+    const submit = screen.getByRole('button', { name: 'Добавить задачу' })
+    await userEvent.click(submit)
+    await screen.findByText(/Выбранное время уже занято/)
+    expect(screen.getByLabelText('Время начала')).toHaveValue('14:00')
+    expect(writes()).toHaveLength(1)
+    expect(state.task).toBeNull()
+    state.createError = ''
+    await userEvent.click(submit)
+    await screen.findByText('План дня')
+    expect(writes()).toHaveLength(2)
+    expect(JSON.parse(String(writes()[1][1]?.body))).toMatchObject({
+      start_at: '2026-11-11T09:00:00.000Z',
+      schedule_version: 6,
+    })
+    expect(state.task?.is_pinned).toBe(false)
+    client.clear()
+  })
+
   it('rejects a past start before creating a task', async () => {
     const { client, writes } = setup()
     await fill('09:00')
@@ -287,13 +346,17 @@ describe('create a task with a pinned start', () => {
     client.clear()
   })
 
-  it('turns pinning off and returns to automatic placement without a pin command', async () => {
+  it('keeps the selected start after switching pinning off', async () => {
     const { client, writes } = setup()
     await fill()
     await userEvent.click(screen.getByRole('switch', { name: 'Закрепить время' }))
-    expect(screen.queryByLabelText('Время начала')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Добавить и распределить' }))
+    expect(screen.getByLabelText('Время начала')).toHaveValue('11:00')
+    await userEvent.click(screen.getByRole('button', { name: 'Добавить задачу' }))
     await screen.findByText('План дня')
+    expect(JSON.parse(String(writes()[0][1]?.body))).toMatchObject({
+      start_at: start,
+      schedule_version: 6,
+    })
     expect(writes()).toHaveLength(1)
     client.clear()
   })
@@ -330,10 +393,12 @@ describe('create a task with a pinned start', () => {
     state.planFailure = true
     await fill()
     await userEvent.click(screen.getByRole('button', { name: 'Добавить и закрепить' }))
-    await screen.findByRole('dialog', { name: 'Закрепление времени' })
-    expect(writes()).toHaveLength(1)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Добавить и закрепить' })).toBeEnabled(),
+    )
+    expect(writes()).toHaveLength(0)
     state.planFailure = false
-    await userEvent.click(screen.getByRole('button', { name: 'Закрепить время' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Добавить и закрепить' }))
     await screen.findByText('План дня')
     expect(writes()).toHaveLength(2)
     client.clear()

@@ -16,6 +16,13 @@ const base = {
 }
 
 describe('free time suggestions', () => {
+  it('only offers windows on enabled weekdays, including Sunday as day seven', () => {
+    const days = ['2026-12-19', '2026-12-20'].map((date) => ({ date, schedule: null }))
+    const options = taskTimeOptions({ ...base, days, workDays: [7] })
+    expect([...new Set(options.map((option) => option.date))]).toEqual(['2026-12-20'])
+    expect(taskTimeOptions({ ...base, days, workDays: [] })).toEqual([])
+  })
+
   it('excludes past starts and all occupied kinds, preserving touching boundaries', () => {
     const schedule = {
       ...savedFixture(fixture),

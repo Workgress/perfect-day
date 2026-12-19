@@ -141,7 +141,7 @@ export function useScheduleReplan(date: string, generation: number, timezone: st
     execute: async (version: number, refreshOnly = false) => {
       if (client.isMutating() || (blocked && !refreshOnly)) return
       try {
-        await mutation.mutateAsync({
+        return await mutation.mutateAsync({
           date,
           generation,
           version,

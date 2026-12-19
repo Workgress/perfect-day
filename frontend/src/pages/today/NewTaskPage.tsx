@@ -9,13 +9,12 @@ import type { Task, TaskDraft } from '@/shared/model/task'
 import { useSessionStore } from '@/stores/session'
 import { TaskDialog } from './TaskDialog'
 import { TaskForm } from './TaskForm'
-import { taskCreationError } from './taskCreationErrors'
+import { ScheduleReadError, taskCreationError } from './taskCreationErrors'
 import { apiError } from '@/shared/api/errors'
 import { FormMessage } from '@/shared/ui/form-field/FormField'
 import { TaskPlacementForm } from './TaskPlacementForm'
 import { taskSessionRequest } from './taskSessionRequest'
-import { pinNewTask } from './pinNewTask'
-import { placeCreatedTask, type CreatedTaskPlacement } from './placeCreatedTask'
+import { pinNewTask, readPlacementSchedule } from './pinNewTask'
 import styles from './TaskForm.module.css'
 
 type Command = { kind: 'create'; draft: TaskDraft } | { kind: 'pin'; date: string; start: string }
@@ -40,11 +39,11 @@ function NewTaskContent({ generation }: { generation: number }) {
     void client.invalidateQueries({ queryKey: taskKeys.all(generation) })
     void client.invalidateQueries({ queryKey: scheduleKeys.all(generation) })
   }
-  const finish = (task: Task, requestedDate: string, explanation?: string) => {
+  const finish = (task: Task, requestedDate: string) => {
     if (current() && mounted.current)
       navigate(paths.today, {
         replace: true,
-        state: { taskCreated: { task, generation, requestedDate, explanation } },
+        state: { taskCreated: { task, generation, requestedDate } },
       })
   }
   useEffect(() => {
@@ -54,22 +53,27 @@ function NewTaskContent({ generation }: { generation: number }) {
     }
   }, [])
   const mutation = useMutation({
-    mutationFn: (command: Command): Promise<CreatedTaskPlacement> =>
+    mutationFn: (command: Command): Promise<Task> =>
       taskSessionRequest(generation, async (signal) => {
         if (command.kind === 'create') {
           if (createdTask.current) throw new Error('Задача уже создана. Проверьте её в расписании.')
-          // Placement has its own API. CRUD must receive only the supported task fields.
-          const task = await createTask(
-            taskCreateRequest({
-              ...command.draft,
-              is_pinned: false,
-              pinned_start: null,
-            }),
-            signal,
+          const draft = command.draft
+          const start = draft.is_pinned ? draft.pinned_start : draft.start_at
+          const plan = start
+            ? await readPlacementSchedule(draft.planned_date, timezone, signal).catch((error) => {
+                signal.throwIfAborted()
+                throw new ScheduleReadError(apiError(error))
+              })
+            : null
+          signal.throwIfAborted()
+          const body = taskCreateRequest(
+            { ...draft, is_pinned: false, pinned_start: null, start_at: start },
+            plan?.version ?? 0,
           )
+          const task = await createTask(body, signal)
           signal.throwIfAborted()
           createdTask.current = task
-          if (!command.draft.is_pinned) return placeCreatedTask(task, timezone, signal)
+          if (!command.draft.is_pinned) return task
           requestedPin.current = {
             date: command.draft.planned_date,
             start: command.draft.pinned_start,
@@ -77,26 +81,21 @@ function NewTaskContent({ generation }: { generation: number }) {
         } else requestedPin.current = { date: command.date, start: command.start }
         if (!createdTask.current || !requestedPin.current)
           throw new Error('Не удалось определить созданную задачу.')
-        const task = await pinNewTask(
+        return pinNewTask(
           createdTask.current.id,
           requestedPin.current.date,
           requestedPin.current.start,
           timezone,
           signal,
         )
-        return { task }
       }),
     retry: false,
-    onSuccess: ({ task, explanation }, command) => {
+    onSuccess: (task, command) => {
       if (!current()) return
       createdTask.current = task
       client.setQueryData(taskKeys.detail(generation, task.id), task)
       invalidate()
-      finish(
-        task,
-        command.kind === 'create' ? command.draft.planned_date : command.date,
-        explanation,
-      )
+      finish(task, command.kind === 'create' ? command.draft.planned_date : command.date)
     },
     onError: (error) => {
       if (!current()) return
@@ -191,6 +190,7 @@ function NewTaskContent({ generation }: { generation: number }) {
         allowPinning
         context={{
           timezone,
+          workDays: user?.workDays,
           workStart: user?.workStart ?? '08:00',
           workEnd: user?.workEnd ?? '18:00',
         }}

@@ -10,6 +10,7 @@ const FIELDS = {
   priority: 'priority',
   duration_min: 'durationMin',
   planned_date: 'plannedDate',
+  start_at: 'pinnedStartLocal',
   deadline: 'deadlineLocal',
 } as const
 
@@ -27,12 +28,29 @@ export function taskWriteFields(error: unknown): TaskFormErrors {
   return fields
 }
 
+export class ScheduleReadError extends Error {}
+
 export function taskCreationError(error: unknown): {
   message: string
   fields: TaskFormErrors
   uncertain: boolean
 } {
   const fields = taskWriteFields(error)
+  if (error instanceof ScheduleReadError)
+    return { fields, uncertain: false, message: error.message }
+  const code = apiProblem(error)?.code
+  if (code === 'SCHEDULE_VERSION_CONFLICT')
+    return {
+      fields,
+      uncertain: false,
+      message: 'Расписание изменилось. Проверьте выбранное время и повторите попытку.',
+    }
+  if (code === 'INTERVAL_OCCUPIED')
+    return {
+      fields,
+      uncertain: false,
+      message: 'Выбранное время уже занято. Выберите другой интервал.',
+    }
   const uncertain = !(error instanceof HttpError) || error.status >= 500
   return {
     fields,

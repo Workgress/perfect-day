@@ -23,12 +23,16 @@ function sameInstant(left: string | null, right: string | null) {
   )
 }
 
-export function taskCreateRequest(draft: TaskDraft): TaskCreateRequest {
+export function taskCreateRequest(draft: TaskDraft, scheduleVersion?: number): TaskCreateRequest {
   if (draft.is_pinned || draft.pinned_start !== null || draft.preferred_start !== null)
     throw new UnsupportedTaskPlacementError()
-  return Object.fromEntries(
+  const fields = Object.fromEntries(
     WRITABLE_FIELDS.map((field) => [field, draft[field]]),
   ) as TaskCreateRequest
+  if (!draft.start_at) return fields
+  if (scheduleVersion === undefined)
+    throw new TypeError('Для выбранного времени нужна версия расписания.')
+  return { ...fields, start_at: draft.start_at, schedule_version: scheduleVersion }
 }
 
 /** Null means no writable changes. Keep the exact version of the task used to edit. */

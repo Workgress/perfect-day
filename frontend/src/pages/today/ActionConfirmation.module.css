@@ -48,6 +48,30 @@
 .dialog > * + * {
   margin-top: 12px;
 }
+.iconHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+.iconHeading h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 19px;
+  line-height: 25px;
+}
+.headingIcon,
+.close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-overlay);
+}
+.close:hover {
+  background: var(--state-hover);
+}
 .dialog p {
   font: 400 15px / 22px var(--font-sans);
   overflow-wrap: anywhere;
@@ -83,26 +107,6 @@
 .dialog[data-wide] {
   width: min(680px, calc(100% - 32px));
   padding: 28px;
-}
-.changes {
-  display: grid;
-}
-.changes li {
-  padding: 16px 0;
-  border-top: 1px solid var(--border-subtle);
-  overflow-wrap: anywhere;
-}
-.changes strong {
-  display: block;
-  font: 500 15px / 22px var(--font-sans);
-}
-.changes p {
-  margin-top: 8px;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-.changes time {
-  font: 400 13px / 20px var(--font-mono);
 }
 @media (max-width: 560px) {
   .dialog[data-wide] {

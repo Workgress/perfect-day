@@ -163,7 +163,7 @@ describe('deadline availability', () => {
       ),
     ).toBe(true)
   })
-  it('shows the design warning without pretending that the scheduler cannot move flexible tasks', async () => {
+  it('warns that a task may remain unplaced on the selected day', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => Response.json(saved([occupied('08:00', '18:00')]))),
@@ -180,7 +180,7 @@ describe('deadline availability', () => {
     expect(await screen.findByRole('status', { name: 'Проверка срока' })).toHaveTextContent(
       'Нет свободного окна',
     )
-    expect(screen.getByText(/проверит возможность сдвинуть/)).toBeVisible()
+    expect(screen.getByText(/задача сохранится без времени/)).toBeVisible()
     client.clear()
   })
   it('does not turn server failures into a no-free-window warning', async () => {
@@ -228,6 +228,12 @@ describe('saved replan changes', () => {
     const dialog = screen.getByRole('dialog', { name: 'Результат перепланирования' })
     expect(dialog).toHaveTextContent('Изменения уже сохранены.')
     expect(dialog).toHaveTextContent('Время задач не изменилось')
-    expect(within(dialog).getAllByRole('button')).toHaveLength(1)
+    expect(
+      within(dialog)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim()),
+    ).toEqual(['Закрыть', 'К плану'])
+    expect(within(dialog).getByText('Было')).toBeVisible()
+    expect(within(dialog).getByText('Стало')).toBeVisible()
   })
 })

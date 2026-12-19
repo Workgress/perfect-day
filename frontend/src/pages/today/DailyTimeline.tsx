@@ -230,7 +230,7 @@ function TimelineContent({
           aria-live="polite"
         >
           {drag?.active && drop
-            ? `${range(drop.start, drop.start + drag.task.duration_min * 60_000)}. ${drop.error ?? 'Отпустите или нажмите Enter, чтобы закрепить время.'}`
+            ? `${range(drop.start, drop.start + drag.task.duration_min * 60_000)}. ${drop.error ?? 'Отпустите или нажмите Enter, чтобы перенести задачу.'}`
             : announcement}
         </p>
       ) : null}

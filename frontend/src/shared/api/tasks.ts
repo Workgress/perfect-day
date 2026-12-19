@@ -19,7 +19,9 @@ const WRITABLE_FIELDS = [
 ]
 
 function writeBody(body: TaskCreateRequest | TaskUpdateRequest, update = false) {
-  const allowed = update ? [...WRITABLE_FIELDS, 'version'] : WRITABLE_FIELDS
+  const allowed = update
+    ? [...WRITABLE_FIELDS, 'version']
+    : [...WRITABLE_FIELDS, 'start_at', 'schedule_version']
   if (Object.keys(body).some((field) => !allowed.includes(field)))
     throw new TypeError('Запрос содержит поля, которые API задач не поддерживает.')
   if (

@@ -49,6 +49,7 @@ import {
   type TaskFormContext,
   type TaskFormErrors,
 } from './taskFormModel'
+import { dayOffMessage } from './taskTimeOptions'
 import styles from './TaskForm.module.css'
 import {
   emptyTaskSettings,
@@ -226,7 +227,8 @@ export function TaskForm({
   const [touched, setTouched] = useState<Partial<Record<keyof TaskFormValues, boolean>>>({})
   const [nativeErrors, setNativeErrors] = useState<TaskFormErrors>({})
   const [expandedByUser, setExpanded] = useState(false)
-  const [choosingTime, setChoosingTime] = useState(false)
+  const [choosingTime, setChoosingTime] = useState<false | 'time' | 'pin'>(false)
+  const manualPlacement = apiConnected && allowPinning && mode === 'create'
   const expanded =
     expandedByUser ||
     Boolean(
@@ -258,7 +260,10 @@ export function TaskForm({
     !initialValues ||
     JSON.stringify(values) !== JSON.stringify(initialValues) ||
     JSON.stringify(settings) !== JSON.stringify(initialSettings ?? emptyTaskSettings())
-  const errors = { ...prepareTaskForm(values, { ...context, now: clock }).errors, ...nativeErrors }
+  const errors = {
+    ...prepareTaskForm(values, { ...context, manualPlacement, now: clock }).errors,
+    ...nativeErrors,
+  }
   const today = localDate(clock, context.timezone)
   const updateSetting = <K extends keyof TaskFormSettings>(
     field: K,
@@ -317,7 +322,7 @@ export function TaskForm({
     setValues((current) => ({
       ...current,
       [field]: value,
-      ...(field === 'isPinned' && !value ? { pinnedStartLocal: '' } : {}),
+      ...(field === 'isPinned' && !value && !manualPlacement ? { pinnedStartLocal: '' } : {}),
       ...(field === 'plannedDate' && current.pinnedStartLocal
         ? { pinnedStartLocal: `${value}T${current.pinnedStartLocal.split('T')[1] ?? ''}` }
         : {}),
@@ -335,7 +340,7 @@ export function TaskForm({
     if (isSubmitting || saveDisabled) return
     const currentClock = context.now ?? new Date()
     setClock(currentClock)
-    const result = prepareTaskForm(values, { ...context, now: currentClock })
+    const result = prepareTaskForm(values, { ...context, manualPlacement, now: currentClock })
     if (hasDeadline && !values.deadlineLocal)
       result.errors.deadlineLocal = 'Укажите дату и время полностью.'
     if (hasPreferredTime && !values.preferredStart)
@@ -665,9 +670,9 @@ export function TaskForm({
   )
 
   const setPinning = (checked: boolean) => {
-    if (checked && apiConnected && allowPinning) {
+    if (checked && manualPlacement && !values.pinnedStartLocal) {
       setExpanded(true)
-      setChoosingTime(true)
+      setChoosingTime('pin')
       return
     }
     update('isPinned', checked)
@@ -676,6 +681,7 @@ export function TaskForm({
       setValues((current) => ({ ...current, pinnedStartLocal: `${current.plannedDate}T` }))
   }
 
+  const dayOff = manualPlacement ? dayOffMessage(values.plannedDate, context.workDays) : null
   const exactTimeField = (
     <div className={styles.field}>
       <p id={`${id}-desired-label`} className={styles.label}>
@@ -686,12 +692,12 @@ export function TaskForm({
         data-task-time-trigger
         className={styles.timeTrigger}
         aria-labelledby={`${id}-desired-label ${id}-desired-value`}
-        aria-expanded={choosingTime}
-        onClick={() => setChoosingTime((current) => !current)}
+        aria-expanded={Boolean(choosingTime)}
+        onClick={() => setChoosingTime((current) => (current ? false : 'time'))}
       >
         <ClockIcon size={18} />
         <span id={`${id}-desired-value`}>
-          {values.isPinned && values.pinnedStartLocal
+          {values.pinnedStartLocal
             ? values.pinnedStartLocal.replace('T', ' · ')
             : 'Не важно — подберём сами'}
         </span>
@@ -704,16 +710,16 @@ export function TaskForm({
           duration={values.durationMin}
           type={values.type}
           deadline={values.deadlineLocal}
-          value={values.isPinned ? values.pinnedStartLocal : ''}
+          value={values.pinnedStartLocal}
           mobile={mobile}
           onClose={() => setChoosingTime(false)}
           onSelect={(value) => {
             update('plannedDate', value.slice(0, 10), false)
             update('pinnedStartLocal', value)
-            update('isPinned', true)
+            if (choosingTime === 'pin') update('isPinned', true)
           }}
         />
-      ) : values.isPinned ? (
+      ) : values.isPinned || values.pinnedStartLocal ? (
         <>
           <DateTimeField
             label="Начало задачи"
@@ -732,9 +738,16 @@ export function TaskForm({
             onBlur={() => touch('pinnedStartLocal')}
           />
           <p className={styles.hint}>
-            Выбранное время будет закреплено. Рабочий день: {context.workStart}–{context.workEnd}.
+            {dayOff ?? `Рабочий день: ${context.workStart}–${context.workEnd}.`}
           </p>
-          <button type="button" className={styles.chooseTime} onClick={() => setPinning(false)}>
+          <button
+            type="button"
+            className={styles.chooseTime}
+            onClick={() => {
+              setPinning(false)
+              update('pinnedStartLocal', '')
+            }}
+          >
             Подобрать время автоматически
           </button>
         </>
@@ -986,7 +999,7 @@ export function TaskForm({
           values.deadlineLocal &&
           values.durationMin &&
           values.type &&
-          !values.isPinned ? (
+          !values.pinnedStartLocal ? (
             <DeadlineAvailability
               context={context}
               date={values.plannedDate}
@@ -997,7 +1010,7 @@ export function TaskForm({
           ) : null}
           {mode === 'create' &&
           !(apiConnected && values.deadlineLocal) &&
-          !(apiConnected && allowPinning && values.isPinned) ? (
+          !(manualPlacement && values.pinnedStartLocal) ? (
             <section
               className={cx(styles.suggestion, suggestion && styles.hasSuggestion)}
               aria-label="Предложенное время"
@@ -1038,7 +1051,7 @@ export function TaskForm({
                     {!mobile ? <p className="text-label">Подберём лучшее окно</p> : null}
                     <p className={styles.suggestionText}>
                       {apiConnected
-                        ? 'Подберём время с учётом биоритмов и свободных окон. Если в выбранный день нет места, попробуем перенести задачу на другой день с учётом срока.'
+                        ? 'Подберём свободное время в выбранный день с учётом биоритмов.'
                         : values.title.trim() && values.type && values.durationMin
                           ? 'Время ещё не рассчитано. Подберём окно по вашим биоритмам и хронотипу и покажем изменения перед применением.'
                           : 'Укажите название, тип и длительность — подберём лучшее окно по вашим биоритмам и хронотипу.'}
@@ -1149,6 +1162,8 @@ export function TaskForm({
             (submitLabel ?? 'Сохранить изменения')
           ) : values.isPinned && allowPinning ? (
             'Добавить и закрепить'
+          ) : manualPlacement && values.pinnedStartLocal ? (
+            'Добавить задачу'
           ) : (
             'Добавить и распределить'
           )}
@@ -1158,7 +1173,9 @@ export function TaskForm({
             {apiConnected
               ? values.isPinned && allowPinning
                 ? 'Проверим выбранный интервал и закрепим время.'
-                : 'Подберём свободное окно, при необходимости — в другой день.'
+                : values.pinnedStartLocal
+                  ? 'Проверим доступность выбранного времени.'
+                  : 'Подберём свободное окно в выбранный день.'
               : 'Перед применением покажем, что изменится в плане.'}
           </p>
         ) : null}

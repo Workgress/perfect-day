@@ -148,8 +148,7 @@ function api(
         return failed('SCHEDULE_VERSION_CONFLICT', 409)
       Object.assign(selected, {
         planned_date: body.planned_date,
-        pinned_start: body.start_at,
-        is_pinned: true,
+        pinned_start: selected.is_pinned ? body.start_at : null,
         version: selected.version + 1,
       })
       state.saved = {
@@ -163,7 +162,7 @@ function api(
                 end_at: new Date(
                   Date.parse(body.start_at) + selected.duration_min * 60_000,
                 ).toISOString(),
-                is_pinned: true,
+                is_pinned: selected.is_pinned,
               }
             : slot,
         ),
@@ -264,7 +263,7 @@ async function ready() {
 }
 
 describe('today with the saved schedule API', () => {
-  it('sends the dropped date, absolute time and versions, then reloads the pinned placement', async () => {
+  it.each([false, true])('preserves pinning (%s) after dropping a task', async (pinned) => {
     const state = data()
     const selected = { ...state.tasks[2], duration_min: 30 }
     state.tasks = [selected]
@@ -275,13 +274,16 @@ describe('today with the saved schedule API', () => {
         end_at: new Date(Date.parse(slot.start_at) + 30 * 60_000).toISOString(),
       }))
     const original = state.saved.slots[0].start_at
+    selected.is_pinned = pinned
+    selected.pinned_start = pinned ? original : null
+    state.saved.slots[0].is_pinned = pinned
     const version = selected.version
     const request = api(state)
     const { client, router } = setup()
     await ready()
     screen.getByRole('button', { name: `Перетащить задачу «${selected.title}»` }).focus()
     await userEvent.keyboard(' {ArrowDown}{Enter}')
-    await waitFor(() => expect(selected.is_pinned).toBe(true))
+    await waitFor(() => expect(selected.version).toBe(version + 1))
     await ready()
     const writes = request.mock.calls.filter(
       ([url, init]) => String(url).endsWith('/move') && init?.method === 'POST',
@@ -294,11 +296,12 @@ describe('today with the saved schedule API', () => {
       version,
       schedule_versions: { [state.date]: 1 },
     })
-    expect(selected.pinned_start).toBe(start)
-    expect(state.saved.slots[0]).toMatchObject({ start_at: start, is_pinned: true })
+    expect(selected.is_pinned).toBe(pinned)
+    expect(selected.pinned_start).toBe(pinned ? start : null)
+    expect(state.saved.slots[0]).toMatchObject({ start_at: start, is_pinned: pinned })
     expect(
       screen.getByRole('button', {
-        name: new RegExp(`^${selected.title}\\..*10:05–10:35.*Время закреплено`),
+        name: new RegExp(`^${selected.title}\\..*10:05–10:35`),
       }),
     ).toBeVisible()
     expect(router.state.location.pathname).toBe('/today')
