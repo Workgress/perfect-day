@@ -1,5 +1,6 @@
 export const paths = {
   login: '/login',
+  oauthCallback: '/login/oauth/callback',
   register: '/register',
   verifyEmail: '/verify-email',
   verificationSent: '/verify-email/sent',

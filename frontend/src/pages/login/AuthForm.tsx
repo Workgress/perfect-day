@@ -17,6 +17,8 @@ import {
 import { RecoveryDialog } from './RecoveryDialog'
 import { cooldownLabel, useAuthCooldown } from './useAuthCooldown'
 import styles from './AuthForm.module.css'
+import { loginProviders, providerNames, startOAuthLogin, type LoginProvider } from './oauth'
+import { normalizeAuthError } from './auth'
 
 type Props = { mode: AuthMode; initialEmail: string; redirectTo: string; passwordReset?: boolean }
 
@@ -141,24 +143,37 @@ export function AuthForm({ mode, initialEmail, redirectTo, passwordReset }: Prop
     }
   }
 
+  const handleOAuthLogin = async (provider: LoginProvider) => {
+    if (pending || requestRef.current) return
+    const controller = new AbortController()
+    requestRef.current = controller
+    setPending(true)
+    setNotice(null)
+    try {
+      const url = await startOAuthLogin(provider, controller.signal)
+      if (!controller.signal.aborted) window.location.assign(url)
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setNotice({ text: normalizeAuthError(error).message, tone: 'error' })
+    } finally {
+      if (requestRef.current === controller) requestRef.current = null
+      if (!controller.signal.aborted) setPending(false)
+    }
+  }
+
   return (
     <>
       {!isRegister ? (
         <>
           <div className={styles.social} aria-label="Вход через другие сервисы">
-            {['Google', 'Яндекс ID', 'VK ID'].map((provider) => (
+            {loginProviders.map((provider) => (
               <Button
                 key={provider}
                 variant="secondary"
                 disabled={pending}
-                onClick={() =>
-                  setNotice({
-                    text: `Вход через ${provider} пока недоступен. Используйте почту.`,
-                    tone: 'info',
-                  })
-                }
+                onClick={() => void handleOAuthLogin(provider)}
               >
-                Продолжить с {provider}
+                Продолжить с {providerNames[provider]}
               </Button>
             ))}
           </div>

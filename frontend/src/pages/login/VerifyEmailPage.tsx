@@ -4,6 +4,8 @@ import { useMutation } from '@tanstack/react-query'
 import { paths } from '@/app/router/paths'
 import { announceLogin } from '@/app/session'
 import { OnboardingPreview } from '@/app/layouts/OnboardingPreview'
+import { requireLinkSession } from './oauth'
+import { http } from '@/shared/api/http'
 import { requestTokens } from '@/shared/api/auth'
 import { Button } from '@/shared/ui/button/Button'
 import { FormMessage } from '@/shared/ui/form-field/FormField'
@@ -18,6 +20,7 @@ export function VerifyEmailPage() {
   const [token, setToken] = useState(
     () => new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '',
   )
+  const [linking] = useState(() => token.startsWith('link.'))
   const [error, setError] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [invalid, setInvalid] = useState(!token)
@@ -28,7 +31,12 @@ export function VerifyEmailPage() {
   }, [confirmed])
   const cooldown = useAuthCooldown()
   const mutation = useMutation({
-    mutationFn: (signal: AbortSignal) => requestTokens('/auth/verify-email', { token }, signal),
+    mutationFn: async (signal: AbortSignal) => {
+      if (!linking) return requestTokens('/auth/verify-email', { token }, signal)
+      await requireLinkSession()
+      await http('/auth/email/confirm', { method: 'POST', body: { token }, signal })
+      return null
+    },
     retry: false,
     gcTime: 0,
   })
@@ -49,6 +57,10 @@ export function VerifyEmailPage() {
       const result = await mutation.mutateAsync(controller.signal)
       if (controller.signal.aborted) return
       setToken('')
+      if (!result) {
+        navigate(paths.settings + '#settings-login', { replace: true })
+        return
+      }
       setConfirmed(true)
       useSessionStore
         .getState()
@@ -78,9 +90,11 @@ export function VerifyEmailPage() {
         headingRef={heading}
         title={confirmed ? 'Почта подтверждена' : 'Подтвердите почту'}
         description={
-          confirmed
-            ? 'Аккаунт готов. Теперь настроим ваш ритм и соберём первое расписание.'
-            : 'Нажмите кнопку, чтобы подтвердить адрес и продолжить настройку.'
+          linking
+            ? 'Подтвердите адрес, чтобы использовать его для восстановления доступа к аккаунту.'
+            : confirmed
+              ? 'Аккаунт готов. Теперь настроим ваш ритм и соберём первое расписание.'
+              : 'Нажмите кнопку, чтобы подтвердить адрес и продолжить настройку.'
         }
       />
       {invalid && !error ? (

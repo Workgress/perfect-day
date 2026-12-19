@@ -100,6 +100,28 @@ async def test_completion_and_retry_follow_contract_even_after_midnight(
     ] == "ONBOARDING_ALREADY_COMPLETED"
 
 
+async def test_skip_requires_profile_and_completes_without_planning(
+    profile_api: ProfileAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = {**body(), "tasks": []}
+    key = str(uuid4())
+    incomplete = await post(profile_api, "complete", data, key)
+    assert incomplete.json()["error"]["code"] == "PROFILE_INCOMPLETE"
+    await prepare(profile_api)
+    assert (await post(profile_api, "preview", data)).status_code == 422
+
+    def unexpected_plan(*args: object) -> None:
+        pytest.fail("Skipping tasks must not invoke the planner")
+
+    monkeypatch.setattr(ScheduleService, "_calculate", unexpected_plan)
+    response = await post(profile_api, "complete", data, key)
+    assert response.status_code == 200, response.text
+    assert response.json()["onboarding"]["completed_at"]
+    assert (await profile_api.get("/me")).json()["onboarding"]["next_step"] is None
+    assert (await post(profile_api, "complete", data, key)).json() == response.json()
+    assert await counts(profile_api) == [0, 0, 1]
+
+
 async def test_partial_preview_does_not_confirm_completion(profile_api: ProfileAPI) -> None:
     await prepare(profile_api)
     preview = await post(profile_api, "preview", body(480))

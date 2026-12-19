@@ -226,9 +226,9 @@ class ScheduleService:
             logger.exception("Planner calculation failed")
             raise AppError(503, "PLANNER_UNAVAILABLE", "Планировщик временно недоступен") from exc
 
-    async def _draft_context(
-        self, user_id: UUID, body: OnboardingRequest, mode: PlanMode
-    ) -> PlanContext:
+    async def _draft_profile(
+        self, user_id: UUID, body: OnboardingRequest
+    ) -> tuple[PlanProfile, datetime]:
         profile = profile_snapshot(await self.profiles.get_profile(user_id))
         now = to_utc(self.clock.now())
         today = now.astimezone(parse_timezone(profile.timezone)).date()
@@ -242,6 +242,13 @@ class ScheduleService:
                     "timezone": profile.timezone,
                 },
             )
+        return profile, now
+
+    async def _draft_context(
+        self, user_id: UUID, body: OnboardingRequest, mode: PlanMode
+    ) -> PlanContext:
+        profile, now = await self._draft_profile(user_id, body)
+        today = body.planned_date
         tasks = tuple(
             PlanTask(TaskRef(task_index=index), task.type.value, task.duration_min, today)
             for index, task in enumerate(body.tasks)
@@ -301,45 +308,13 @@ class ScheduleService:
             state = await self.profiles.get_profile(user_id)
             if state is not None and state.onboarding_completed_at is not None:
                 raise _error("ONBOARDING_ALREADY_COMPLETED", "Настройка уже завершена")
-            context = await self._draft_context(user_id, body, "initial")
-            if await self.repository.tasks(
-                user_id, (context.day,), set()
-            ) or await self.repository.active(user_id, (context.day,)):
-                raise _error("CONFLICT", "На эту дату уже есть задачи или расписание")
-            plan = self._calculate(context)
-            if plan.unscheduled:
-                raise _error("PLAN_CAPACITY_EXCEEDED", "Все задачи не помещаются в расписание")
-            # Initial index ties must retain the same order after conversion to persisted UUIDs.
-            ids = sorted((uuid4() for _ in body.tasks), key=lambda value: value.int)
-            refs = {index: TaskRef(task_id=task_id) for index, task_id in enumerate(ids)}
-            for index, draft in enumerate(body.tasks):
-                self.session.add(
-                    Task(
-                        id=refs[index].task_id,
-                        user_id=user_id,
-                        title=draft.title.strip(),
-                        type=draft.type,
-                        duration_min=draft.duration_min,
-                        planned_date=context.day,
-                        status=TaskStatus.SCHEDULED,
-                        created_at=context.now,
-                    )
-                )
-            await self.session.flush()
-            plan = replace(
-                plan,
-                slots=tuple(
-                    replace(item, task=refs[item.task.task_index])
-                    if item.task is not None and item.task.task_index is not None
-                    else item
-                    for item in plan.slots
-                ),
-                status_changes=(),
-            )
-            await self._save_plan(user_id, quantized_plan(plan), ScheduleTrigger.INITIAL)
+            if body.tasks:
+                completed_at = await self._create_initial_plan(user_id, body)
+            else:
+                _, completed_at = await self._draft_profile(user_id, body)
             profile = await self.session.get(UserProfile, user_id)
             assert profile is not None
-            profile.onboarding_completed_at = context.now
+            profile.onboarding_completed_at = completed_at
             await self.session.flush()
             document = await self.profiles.get_document(user_id)
             self.session.add(
@@ -352,6 +327,45 @@ class ScheduleService:
             )
             await self.session.flush()
             return document
+
+    async def _create_initial_plan(self, user_id: UUID, body: OnboardingRequest) -> datetime:
+        context = await self._draft_context(user_id, body, "initial")
+        if await self.repository.tasks(
+            user_id, (context.day,), set()
+        ) or await self.repository.active(user_id, (context.day,)):
+            raise _error("CONFLICT", "На эту дату уже есть задачи или расписание")
+        plan = self._calculate(context)
+        if plan.unscheduled:
+            raise _error("PLAN_CAPACITY_EXCEEDED", "Все задачи не помещаются в расписание")
+        # Initial index ties must retain the same order after conversion to persisted UUIDs.
+        ids = sorted((uuid4() for _ in body.tasks), key=lambda value: value.int)
+        refs = {index: TaskRef(task_id=task_id) for index, task_id in enumerate(ids)}
+        for index, draft in enumerate(body.tasks):
+            self.session.add(
+                Task(
+                    id=refs[index].task_id,
+                    user_id=user_id,
+                    title=draft.title.strip(),
+                    type=draft.type,
+                    duration_min=draft.duration_min,
+                    planned_date=context.day,
+                    status=TaskStatus.SCHEDULED,
+                    created_at=context.now,
+                )
+            )
+        await self.session.flush()
+        plan = replace(
+            plan,
+            slots=tuple(
+                replace(item, task=refs[item.task.task_index])
+                if item.task is not None and item.task.task_index is not None
+                else item
+                for item in plan.slots
+            ),
+            status_changes=(),
+        )
+        await self._save_plan(user_id, quantized_plan(plan), ScheduleTrigger.INITIAL)
+        return context.now
 
     async def _save_plan(
         self, user_id: UUID, plan: PlanResult, trigger: ScheduleTrigger

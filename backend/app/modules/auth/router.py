@@ -10,9 +10,7 @@ from app.core.csrf import require_trusted_origin
 from app.core.errors import AppError, ErrorResponse
 from app.core.security import AuthContext, get_auth_context
 from app.modules.auth.cookies import (
-    OAUTH_VERIFICATION_COOKIE_NAME,
     REFRESH_COOKIE_NAME,
-    clear_oauth_verification_cookie,
     clear_refresh_cookie,
     set_refresh_cookie,
 )
@@ -29,9 +27,11 @@ from app.modules.auth.dependencies import (
     limit_reset_password,
     limit_verification,
 )
+from app.modules.auth.oauth_provider import OAuthProvider
 from app.modules.auth.schemas import (
     ChangePasswordRequest,
     EmailRequest,
+    LoginMethods,
     MessageResponse,
     RegisterRequest,
     ResetPasswordRequest,
@@ -124,11 +124,8 @@ async def verify_email(
         body.token.get_secret_value(),
         client_ip(request),
         request.headers.get("user-agent"),
-        request.cookies.get(OAUTH_VERIFICATION_COOKIE_NAME),
     )
     set_refresh_cookie(response, issued.refresh_token, issued.expires_at, settings)
-    if OAUTH_VERIFICATION_COOKIE_NAME in request.cookies:
-        clear_oauth_verification_cookie(response, settings)
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
 
 
@@ -320,3 +317,51 @@ async def change_password(
     response = Response(status_code=204)
     clear_refresh_cookie(response, settings)
     return response
+
+
+@router.get("/methods", summary="Способы входа")
+async def login_methods(
+    response: Response,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> LoginMethods:
+    response.headers["Cache-Control"] = "no-store"
+    return await service.login_methods(context)
+
+
+@router.delete(
+    "/methods/{provider}", status_code=204, dependencies=[Depends(require_trusted_origin)]
+)
+async def unlink_provider(
+    provider: OAuthProvider,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> None:
+    await service.unlink_provider(context, provider)
+
+
+@router.post(
+    "/email/link",
+    status_code=202,
+    dependencies=[Depends(require_trusted_origin), Depends(limit_resend)],
+)
+async def request_email_link(
+    body: EmailRequest,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> MessageResponse:
+    await service.request_email_link(context, str(body.email))
+    return MessageResponse(message="Откройте ссылку из письма в этом браузере")
+
+
+@router.post(
+    "/email/confirm",
+    status_code=204,
+    dependencies=[Depends(require_trusted_origin), Depends(limit_verification)],
+)
+async def confirm_email_link(
+    body: VerifyEmailRequest,
+    context: Annotated[AuthContext, Depends(get_auth_context)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> None:
+    await service.confirm_email_link(context, body.token.get_secret_value())

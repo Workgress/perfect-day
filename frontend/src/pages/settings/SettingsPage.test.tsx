@@ -6,8 +6,9 @@ import { BIORHYTHM_SNAPSHOT_FIXTURE } from '@/shared/fixtures/biorhythms'
 import { useSessionStore } from '@/stores/session'
 import { SettingsPage } from './SettingsPage'
 
-function setup() {
+function setup(withEmail = true) {
   let document = settingsFixture()
+  if (!withEmail) document.email = null
   const state = {
     failRead: false,
     failWrite: 0,
@@ -18,6 +19,15 @@ function setup() {
   const writes: Record<string, unknown>[] = []
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(String(input)).pathname
+    if (path.endsWith('/auth/methods'))
+      return Response.json({
+        email: document.email,
+        email_verified: withEmail,
+        has_password: withEmail,
+        available: ['vk', 'yandex'],
+        providers: ['vk'],
+      })
+    if (path.endsWith('/auth/email/link')) return Response.json({ message: 'ok' }, { status: 202 })
     if (path.endsWith('/biorhythms/now'))
       return Response.json({ ...BIORHYTHM_SNAPSHOT_FIXTURE, timezone: document.profile.timezone })
     if (path.endsWith('/me/profile')) {
@@ -77,6 +87,18 @@ function setup() {
 }
 
 describe('settings forms', () => {
+  it('lets VK users add an email without a profile patch or disconnecting their only login', async () => {
+    const page = setup(false)
+    const email = await screen.findByRole('textbox', { name: 'Email' })
+    expect(screen.queryByRole('button', { name: 'Отключить VK ID' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Подключить Яндекс ID' })).toBeEnabled()
+    fireEvent.change(email, { target: { value: 'new@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить почту' }))
+    expect(await screen.findByText(/Откройте ссылку из письма/)).toBeVisible()
+    const call = page.fetchMock.mock.calls.find(([url]) => String(url).endsWith('/auth/email/link'))
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ email: 'new@example.com' })
+    expect(page.writes).toEqual([])
+  })
   it('updates birth data, timezone and chronotype without overwriting the regime', async () => {
     const page = setup()
     await screen.findByDisplayValue('Анна')

@@ -89,3 +89,11 @@ class SessionResponse(BaseModel):
 
 class SessionsResponse(BaseModel):
     items: list[SessionResponse]
+
+
+class LoginMethods(BaseModel):
+    email: str | None
+    email_verified: bool
+    has_password: bool
+    providers: list[str]
+    available: list[str]

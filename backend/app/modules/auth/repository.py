@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,7 +26,7 @@ class AuthRepository:
             )
         )
 
-    async def create_user(self, email: str, password_hash: str | None) -> User | None:
+    async def create_user(self, email: str | None, password_hash: str | None) -> User | None:
         statement = (
             insert(User)
             .values(email=email, password_hash=password_hash)
@@ -46,6 +46,28 @@ class AuthRepository:
             select(
                 func.pg_advisory_xact_lock(func.hashtextextended(f"oauth:{provider}:{subject}", 0))
             )
+        )
+
+    async def providers(self, user_id: UUID) -> set[str]:
+        return set(
+            await self.session.scalars(
+                select(ExternalIdentity.provider).where(ExternalIdentity.user_id == user_id)
+            )
+        )
+
+    async def remove_provider(self, user_id: UUID, provider: str) -> None:
+        await self.session.execute(
+            delete(ExternalIdentity).where(
+                ExternalIdentity.user_id == user_id, ExternalIdentity.provider == provider
+            )
+        )
+
+    async def email_taken(self, email: str, user_id: UUID) -> bool:
+        return (
+            await self.session.scalar(
+                select(User.id).where(User.email == email, User.id != user_id)
+            )
+            is not None
         )
 
     async def lock_user_by_email(self, email: str) -> User | None:
@@ -186,11 +208,13 @@ class AuthRepository:
         now: datetime,
         expires_at: datetime,
         purpose: EmailTokenPurpose = EmailTokenPurpose.VERIFY_EMAIL,
+        pending_email: str | None = None,
     ) -> None:
         self.session.add(
             EmailToken(
                 user_id=user_id,
                 purpose=purpose,
+                pending_email=pending_email,
                 token_hash=token_hash,
                 created_at=now,
                 expires_at=expires_at,

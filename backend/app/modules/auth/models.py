@@ -17,7 +17,7 @@ class ExternalIdentity(UUIDPkMixin, Base):
     __tablename__ = "external_identities"
     __table_args__ = (
         UniqueConstraint("provider", "subject"),
-        CheckConstraint("provider IN ('google', 'yandex')", name="provider"),
+        CheckConstraint("provider IN ('google', 'yandex', 'vk')", name="provider"),
         CheckConstraint("length(subject) > 0", name="subject_not_empty"),
     )
 
@@ -88,6 +88,7 @@ class EmailToken(UUIDPkMixin, Base):
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    pending_email: Mapped[str | None]
     purpose: Mapped[EmailTokenPurpose] = mapped_column(
         pg_enum(EmailTokenPurpose, "email_token_purpose")
     )

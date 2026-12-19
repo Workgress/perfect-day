@@ -223,6 +223,10 @@
   padding-top: var(--space-12);
 }
 
+.skipTasks {
+  flex-basis: 100%;
+}
+
 @media (max-width: 600px) {
   .choice {
     flex-wrap: wrap;

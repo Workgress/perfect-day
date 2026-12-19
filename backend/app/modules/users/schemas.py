@@ -191,7 +191,7 @@ class OnboardingProgress(BaseModel):
 
 class ProfileDocument(BaseModel):
     id: UUID
-    email: str
+    email: str | None
     display_name: str | None
     profile: ProfileResponse | None
     onboarding: OnboardingProgress

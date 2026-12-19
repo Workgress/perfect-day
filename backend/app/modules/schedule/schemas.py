@@ -52,6 +52,12 @@ class OnboardingRequest(BaseModel):
     tasks: Annotated[list[FirstTask], Field(min_length=1, max_length=100)]
 
 
+class OnboardingCompletionRequest(OnboardingRequest):
+    """Only completion accepts an empty list to skip initial planning."""
+
+    tasks: Annotated[list[FirstTask], Field(max_length=100)]
+
+
 class PreviewSlot(BaseModel):
     task_index: int
     start_time: MinuteTime

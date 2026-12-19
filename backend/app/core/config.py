@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     google_calendar_oauth_client_id: str = ""
     google_calendar_oauth_client_secret: SecretStr = SecretStr("")
     google_calendar_oauth_redirect_uri: AnyHttpUrl | None = None
+    vk_oauth_client_id: str = ""
+    vk_oauth_redirect_uri: AnyHttpUrl | None = None
     yandex_oauth_client_id: str = ""
     yandex_oauth_client_secret: SecretStr = SecretStr("")
     yandex_oauth_redirect_uri: AnyHttpUrl | None = None
@@ -60,6 +62,7 @@ class Settings(BaseSettings):
     @field_validator(
         "google_oauth_redirect_uri",
         "yandex_oauth_redirect_uri",
+        "vk_oauth_redirect_uri",
         "google_calendar_oauth_redirect_uri",
         mode="before",
     )
@@ -69,11 +72,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_oauth_clients(self) -> "Settings":
-        for provider in ("google", "yandex", "google_calendar"):
+        for provider in ("google", "yandex", "google_calendar", "vk"):
             client_id = getattr(self, f"{provider}_oauth_client_id")
-            secret = getattr(self, f"{provider}_oauth_client_secret").get_secret_value()
             uri = getattr(self, f"{provider}_oauth_redirect_uri")
-            if any((client_id, secret, uri)) and not all((client_id, secret, uri)):
+            fields = [bool(client_id), bool(uri)]
+            if provider != "vk":
+                fields.append(
+                    bool(getattr(self, f"{provider}_oauth_client_secret").get_secret_value())
+                )
+            if any(fields) and not all(fields):
                 raise ValueError(f"Необходимо задать все OAuth-настройки {provider}")
             if uri is not None:
                 if uri.username or uri.password or uri.query or uri.fragment:

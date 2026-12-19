@@ -1,14 +1,12 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import func, select, update
 
-from app.core.rate_limit import rate_limit_key
 from app.core.security import decode_access_token, hash_token
-from app.modules.auth.models import AuthSession, ExternalIdentity
+from app.modules.auth.models import EmailToken, ExternalIdentity
 from app.modules.auth.oauth_provider import OAuthIdentity
 from app.modules.auth.oauth_state import OAuthStateStore
 from app.modules.users.models import User, UserProfile
@@ -77,54 +75,96 @@ async def test_first_google_login_creates_passwordless_user_without_profile(
 
 
 @pytest.mark.parametrize("provider", ["google", "yandex"])
-async def test_untrusted_email_requires_confirmation_in_original_browser(
+async def test_provider_login_without_mailbox_confirmation(
     auth_api: AuthAPI, signing_key: rsa.RSAPrivateKey, provider: str
 ) -> None:
+    auth_api.publisher.fail = True
     response, subject = await first_login(
         auth_api, signing_key, provider, provider_data={"email_verified": False}
     )
-    assert response.status_code == 202, response.text
-    assert set(response.json()) == {"message"}
-    assert "refresh_token" not in auth_api.client.cookies
-    binding = auth_api.client.cookies.get("oauth_registration")
-    assert binding
-    assert "HttpOnly" in response.headers.get_list("set-cookie")[0]
-    async with auth_api.app.state.sessionmaker() as session:
-        user = await session.scalar(select(User))
-        assert not user.is_email_verified and user.password_hash is None
-        assert user.oauth_verification_binding_hash == hash_token(binding)
-        assert await session.scalar(select(func.count()).select_from(AuthSession)) == 0
-    token = auth_api.publisher.messages[-1][1]
-    cookies = list(auth_api.client.cookies.jar)
-    auth_api.client.cookies.clear()
-    denied = await auth_api.verify(token)
-    assert denied.status_code == 400
-    assert denied.json()["error"]["code"] == "OAUTH_VERIFICATION_BROWSER_REQUIRED"
-    for saved in cookies:
-        auth_api.client.cookies.jar.set_cookie(saved)
-    verified = await auth_api.verify(token)
-    assert verified.status_code == 200, verified.text
+    assert response.status_code == 200, response.text
+    assert "refresh_token" in auth_api.client.cookies
     assert "oauth_registration" not in auth_api.client.cookies
+    token = response.json()["access_token"]
+    user_id = decode_access_token(token, auth_api.settings).sub
+    profile = await auth_api.client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+    assert profile.status_code == 200
+    assert (await auth_api.client.post("/api/v1/auth/refresh")).status_code == 200
+    assert (await auth_api.resend()).status_code == 202
+    forgot = await auth_api.client.post(
+        "/api/v1/auth/password/forgot", json={"email": auth_api.email}
+    )
+    assert forgot.status_code == 202
+    assert not auth_api.publisher.attempts
     async with auth_api.app.state.sessionmaker() as session:
-        user = await session.scalar(select(User))
-        assert user.is_email_verified and user.oauth_verification_binding_hash is None
-    assert (await auth_api.verify(token)).status_code == 400
+        user = await session.get(User, user_id)
+        assert not user.is_email_verified and user.password_hash is None
+        assert user.oauth_verification_binding_hash is None
+        assert await session.scalar(select(func.count()).select_from(EmailToken)) == 0
     again, _ = await first_login(auth_api, signing_key, provider, subject=subject)
     assert again.status_code == 200
+    assert decode_access_token(again.json()["access_token"], auth_api.settings).sub == user_id
 
 
 @pytest.mark.parametrize("provider", ["google", "yandex"])
-async def test_missing_email_does_not_create_partial_account(
+async def test_provider_without_email_can_add_and_confirm_email(
     auth_api: AuthAPI, signing_key: rsa.RSAPrivateKey, provider: str
 ) -> None:
-    response, _ = await first_login(
-        auth_api, signing_key, provider, provider_data={"email": None, "default_email": None}
+    data = {"email": None, "default_email": None}
+    response, subject = await first_login(auth_api, signing_key, provider, provider_data=data)
+    assert response.status_code == 200, response.text
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    client = auth_api.client
+    methods = "/api/v1/auth/methods"
+    before = (await client.get(methods, headers=headers)).json()
+    assert before["providers"] == [provider] and before["email"] is None
+    assert (await client.delete(f"{methods}/{provider}", headers=headers)).status_code == 409
+    repeat, _ = await first_login(
+        auth_api, signing_key, provider, subject=subject, provider_data=data
     )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "OAUTH_EMAIL_REQUIRED"
-    async with auth_api.engine.connect() as connection:
-        assert await connection.scalar(select(func.count()).select_from(User)) == 0
-        assert await connection.scalar(select(func.count()).select_from(ExternalIdentity)) == 0
+    assert decode_access_token(repeat.json()["access_token"], auth_api.settings).sub == (
+        decode_access_token(response.json()["access_token"], auth_api.settings).sub
+    )
+    assert not auth_api.publisher.messages
+    requested = await client.post(
+        "/api/v1/auth/email/link", headers=headers, json={"email": auth_api.email}
+    )
+    assert requested.status_code == 202
+    token = auth_api.publisher.messages[-1][1]
+    assert (await client.get(methods, headers=headers)).json()["email"] is None
+    assert (await auth_api.verify(token)).status_code == 400
+    other, _ = await first_login(auth_api, signing_key, provider, provider_data=data)
+    other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
+    path = "/api/v1/auth/email/confirm"
+    assert (
+        await client.post(path, headers=other_headers, json={"token": token})
+    ).status_code == 400
+    assert (await client.post(path, headers=headers, json={"token": token})).status_code == 204
+    assert (await client.post(path, headers=headers, json={"token": token})).status_code == 400
+    after = (await client.get(methods, headers=headers)).json()
+    assert after["email"] == auth_api.email and after["email_verified"]
+    assert (await client.delete(f"{methods}/{provider}", headers=headers)).status_code == 409
+    taken = await client.post(
+        "/api/v1/auth/email/link", headers=other_headers, json={"email": auth_api.email}
+    )
+    assert taken.status_code == 409
+    await client.post("/api/v1/auth/password/forgot", json={"email": auth_api.email})
+    reset = await client.post(
+        "/api/v1/auth/password/reset",
+        json={
+            "token": auth_api.publisher.messages[-1][1],
+            "new_password": "Password123",
+        },
+    )
+    assert reset.status_code == 204
+    login = await client.post(
+        "/api/v1/auth/login", data={"username": auth_api.email, "password": "Password123"}
+    )
+    password_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert (
+        await client.delete(f"{methods}/{provider}", headers=password_headers)
+    ).status_code == 204
+    assert (await client.get(methods, headers=password_headers)).json()["providers"] == []
 
 
 async def test_passwordless_login_change_and_initial_password_reset(
@@ -196,60 +236,21 @@ async def test_parallel_first_logins_do_not_duplicate_accounts(
         assert await connection.scalar(select(func.count()).select_from(ExternalIdentity)) == 1
 
 
-async def test_email_resend_cannot_remove_oauth_browser_binding(
+async def test_legacy_pending_oauth_registration_can_sign_in_without_old_link(
     auth_api: AuthAPI, signing_key: rsa.RSAPrivateKey
 ) -> None:
-    pending, subject = await first_login(auth_api, signing_key, "yandex")
-    assert pending.status_code == 202
-    token = auth_api.publisher.messages[-1][1]
-    await auth_api.redis.delete(rate_limit_key("verification-email", auth_api.email))
-    resend = await auth_api.resend()
-    assert resend.status_code == 202
-    assert len(auth_api.publisher.messages) == 1
-    assert (await auth_api.verify(token)).status_code == 200
-    assert (await first_login(auth_api, signing_key, "yandex", subject=subject))[
-        0
-    ].status_code == 200
-
-
-async def test_restarting_oauth_reissues_email_and_recovers_lost_browser_cookie(
-    auth_api: AuthAPI, signing_key: rsa.RSAPrivateKey
-) -> None:
-    _, subject = await first_login(auth_api, signing_key, "yandex")
-    old_token = auth_api.publisher.messages[-1][1]
-    old_binding = auth_api.client.cookies.get("oauth_registration")
-    auth_api.client.cookies.clear()
-    await auth_api.redis.delete(rate_limit_key("verification-email", auth_api.email))
-    repeated, _ = await first_login(auth_api, signing_key, "yandex", subject=subject)
-    assert repeated.status_code == 202
-    assert auth_api.client.cookies.get("oauth_registration") != old_binding
-    assert (await auth_api.verify(old_token)).status_code == 400
-    new_token = auth_api.publisher.messages[-1][1]
-    assert (await auth_api.verify(new_token)).status_code == 200
-
-
-@pytest.mark.parametrize("fail", ["mail", "expired"])
-async def test_pending_registration_handles_mail_failure_and_expiration(
-    auth_api: AuthAPI, signing_key: rsa.RSAPrivateKey, fail: str
-) -> None:
-    if fail == "mail":
-        auth_api.publisher.fail = True
     response, subject = await first_login(auth_api, signing_key, "yandex")
-    if fail == "mail":
-        assert response.status_code == 503
-        auth_api.publisher.fail = False
-        retry, _ = await first_login(auth_api, signing_key, "yandex", subject=subject)
-        assert retry.status_code == 202
-    else:
-        from app.modules.auth.models import EmailToken
-
-        now = datetime.now(UTC)
-        async with auth_api.engine.begin() as connection:
-            await connection.execute(
-                update(EmailToken).values(
-                    created_at=now - timedelta(hours=25), expires_at=now - timedelta(hours=1)
-                )
-            )
-        assert (await auth_api.verify(auth_api.publisher.messages[-1][1])).status_code == 400
-    async with auth_api.engine.connect() as connection:
-        assert await connection.scalar(select(func.count()).select_from(AuthSession)) == 0
+    user_id = decode_access_token(response.json()["access_token"], auth_api.settings).sub
+    async with auth_api.engine.begin() as connection:
+        await connection.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(oauth_verification_binding_hash=hash_token("old"))
+        )
+    auth_api.client.cookies.clear()
+    repeated, _ = await first_login(auth_api, signing_key, "yandex", subject=subject)
+    assert repeated.status_code == 200
+    assert not auth_api.publisher.attempts
+    async with auth_api.app.state.sessionmaker() as session:
+        user = await session.get(User, user_id)
+        assert user.oauth_verification_binding_hash is None and not user.is_email_verified

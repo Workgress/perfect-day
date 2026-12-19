@@ -111,7 +111,9 @@ async def auth_api(engine: AsyncEngine, redis_url: str) -> AsyncIterator[AuthAPI
     finally:
         async with engine.begin() as connection:
             await connection.execute(
-                delete(User).where(User.email.ilike("%@auth-tests.example.com"))
+                delete(User).where(
+                    User.email.ilike("%@auth-tests.example.com") | User.email.is_(None)
+                )
             )
         keys = [key async for key in redis.scan_iter("pd:auth:*")]
         if keys:

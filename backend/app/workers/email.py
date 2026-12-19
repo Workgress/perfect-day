@@ -43,6 +43,7 @@ async def send_token_message(email: str, token: str, *, password_reset: bool = F
             "recipients": [email],
             "subtype": "html",
             "template_body": {
+                "linking": token.startswith("link."),
                 "verification_url": link,
                 "reset_url": link,
                 "hours": settings.email_verification_ttl_hours,

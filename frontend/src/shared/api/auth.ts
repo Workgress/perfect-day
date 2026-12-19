@@ -13,7 +13,13 @@ export function withSessionLock<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export function requestTokens(
-  path: '/auth/login' | '/auth/verify-email' | '/auth/refresh',
+  path:
+    | '/auth/login'
+    | '/auth/verify-email'
+    | '/auth/refresh'
+    | '/auth/oauth/google/complete'
+    | '/auth/oauth/yandex/complete'
+    | '/auth/oauth/vk/complete',
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<TokenResponse> {
