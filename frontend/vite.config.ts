@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
         },
       },
+      allowedHosts: ['dev.sunwise.day'],
     },
     test: {
       environment: 'jsdom',

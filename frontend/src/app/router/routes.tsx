@@ -34,6 +34,12 @@ export const routes: RouteObject[] = [
     HydrateFallback: () => null,
     children: [
       {
+        path: paths.oauthCallback,
+        lazy: async () => ({
+          Component: (await import('@/pages/login/OAuthCallbackPage')).OAuthCallbackPage,
+        }),
+      },
+      {
         path: paths.verifyEmail,
         lazy: async () => ({
           Component: (await import('@/pages/login/VerifyEmailPage')).VerifyEmailPage,
