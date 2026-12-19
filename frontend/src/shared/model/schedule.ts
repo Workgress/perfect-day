@@ -14,7 +14,17 @@ export type ScheduleSlot = {
 )
 
 /** GET /schedule?date=YYYY-MM-DD. Tasks and work clocks are not included. */
+export type ExternalEvent = {
+  id: string
+  provider: 'google' | 'yandex'
+  title: string
+  is_busy: boolean
+  start_at: string | null
+  end_at: string | null
+}
+
 export type SavedSchedule = {
+  external_events?: ExternalEvent[]
   id: string
   planned_date: string
   timezone: string
@@ -44,6 +54,7 @@ export type SavedSchedule = {
 
 /** View model assembled from a saved schedule, task responses and work clocks. */
 export type DailySchedule = {
+  external_events?: ExternalEvent[]
   planning?: SchedulePlanningDetails
   /** Local date YYYY-MM-DD; work clocks are local HH:mm:ss. */
   date: string

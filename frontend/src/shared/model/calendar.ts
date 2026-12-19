@@ -1,4 +1,4 @@
-import type { SavedSchedule } from './schedule'
+import type { ExternalEvent, SavedSchedule } from './schedule'
 
 export type CalendarInterval = { start_at: string; end_at: string }
 
@@ -10,6 +10,7 @@ export type CalendarOccupancy = {
 }
 
 export type CalendarDay = {
+  external_events?: ExternalEvent[]
   date: string
   timezone: string
 } & (

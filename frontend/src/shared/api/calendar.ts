@@ -6,7 +6,7 @@ import type {
   CalendarPeriod,
 } from '@/shared/model/calendar'
 import { http } from './http'
-import { readSavedSchedule } from './planningValidation'
+import { readExternalEvents, readSavedSchedule } from './planningValidation'
 import { getTasks } from './tasks'
 import type { Task } from '@/shared/model/task'
 
@@ -57,6 +57,7 @@ export function readCalendarDay(value: unknown, date: string): CalendarDay {
   }
   const day: unknown = value.days[0]
   if (!record(day) || day.date !== date) return invalid()
+  const external_events = readExternalEvents(day.external_events)
   if (day.status === 'missing') {
     if (
       day.schedule !== null ||
@@ -72,6 +73,7 @@ export function readCalendarDay(value: unknown, date: string): CalendarDay {
       date,
       timezone: value.timezone,
       status: 'missing',
+      external_events,
       schedule: null,
       occupancy: null,
       free_windows: null,
@@ -123,6 +125,7 @@ export function readCalendarDay(value: unknown, date: string): CalendarDay {
     date,
     timezone: schedule.timezone,
     status: 'saved',
+    external_events,
     schedule,
     occupancy: day.occupancy,
     free_windows: windows,

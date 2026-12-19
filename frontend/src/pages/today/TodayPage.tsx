@@ -44,7 +44,15 @@ export function TodayPage() {
     generation: number
     version: number
   } | null>(null)
-  const [reviewOpen, setReviewOpen] = useState(false)
+  const [openedReview, setOpenedReview] = useState<{
+    generation: number
+    date: string
+    review: NonNullable<typeof replan.review>
+  } | null>(null)
+  const openReview = (review: typeof replan.review) => {
+    if (review && useSessionStore.getState().generation === generation)
+      setOpenedReview({ generation, date, review })
+  }
   const confirmReplan = () => {
     if (plan.version !== undefined)
       setReplanConfirmation({ date, generation, version: plan.version })
@@ -124,6 +132,7 @@ export function TodayPage() {
           <Button
             variant="secondary"
             className={styles.replan}
+            data-replan-trigger
             disabled={
               plan.version === undefined ||
               replan.pending ||
@@ -152,7 +161,7 @@ export function TodayPage() {
         <div className={styles.replanFeedback} role={replan.blocked ? 'alert' : 'status'}>
           <p>{replan.message}</p>
           {replan.review ? (
-            <Button variant="ghost" size="s" onClick={() => setReviewOpen(true)}>
+            <Button variant="ghost" size="s" onClick={() => openReview(replan.review)}>
               Посмотреть изменения
             </Button>
           ) : null}
@@ -229,7 +238,7 @@ export function TodayPage() {
             сохранятся. Даты задач не изменятся.
           </p>
           <p className={confirmationStyles.secondary}>
-            Новый план будет сохранён сразу. Затем можно посмотреть, что изменилось.
+            Новый план будет сохранён сразу. Затем откроется окно с изменениями.
           </p>
           {!replan.pending && plan.version !== replanConfirmation.version ? (
             <p role="alert">План изменился. Закройте окно и проверьте данные перед пересчётом.</p>
@@ -240,8 +249,9 @@ export function TodayPage() {
                 replan.pending || replan.taskPending || plan.version !== replanConfirmation.version
               }
               onClick={async () => {
-                await replan.execute(replanConfirmation.version)
+                const result = await replan.execute(replanConfirmation.version)
                 setReplanConfirmation(null)
+                openReview(result?.review)
               }}
             >
               {replan.pending ? 'Обновляем план…' : 'Пересчитать план'}
@@ -257,12 +267,16 @@ export function TodayPage() {
           </div>
         </ActionConfirmation>
       ) : null}
-      {reviewOpen && replan.review ? (
+      {openedReview?.generation === generation &&
+      openedReview.date === date &&
+      location.pathname === paths.today ? (
         <ReplanReview
-          review={replan.review}
+          review={openedReview.review}
           tasks={plan.tasks}
           now={now}
-          onClose={() => setReviewOpen(false)}
+          workStart={user?.workStart}
+          workEnd={user?.workEnd}
+          onClose={() => setOpenedReview(null)}
         />
       ) : null}
       {notice?.generation === generation ? (

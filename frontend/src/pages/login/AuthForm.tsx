@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query'
 import { paths } from '@/app/router/paths'
 import { announceLogin } from '@/app/session'
 import { Button } from '@/shared/ui/button/Button'
+import { ProviderLogo } from '@/shared/ui/provider-logo/ProviderLogo'
 import { FormMessage, TextField } from '@/shared/ui/form-field/FormField'
 import { ShieldCheckIcon } from '@/shared/ui/icon/icons'
 import { useSessionStore } from '@/stores/session'
@@ -173,6 +174,7 @@ export function AuthForm({ mode, initialEmail, redirectTo, passwordReset }: Prop
                 disabled={pending}
                 onClick={() => void handleOAuthLogin(provider)}
               >
+                <ProviderLogo service={provider} size={22} />
                 Продолжить с {providerNames[provider]}
               </Button>
             ))}

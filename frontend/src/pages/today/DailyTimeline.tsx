@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { ImportedEventCard } from './ImportedEventCard'
 import type { DailySchedule } from '@/shared/model/schedule'
 import { TASK_TYPES, type Task } from '@/shared/model/task'
 import { Button } from '@/shared/ui/button/Button'
@@ -109,8 +110,9 @@ function TimelineContent({
   const completedPlural = new Intl.PluralRules('ru-RU').select(completedCount)
   const completedLabel = `${taskCount(completedCount)} ${completedPlural === 'one' ? 'выполнена' : completedPlural === 'few' ? 'выполнены' : 'выполнено'}`
   const empty =
-    (!day.tasks.length && !day.slots.some((slot) => slot.kind === 'history')) ||
-    day.slots.length === 0
+    !day.external_events?.length &&
+    ((!day.tasks.length && !day.slots.some((slot) => slot.kind === 'history')) ||
+      day.slots.length === 0)
   const withoutSlots = day.tasks.filter((task) => !taskIds.has(task.id))
   const unplaced = withoutSlots.filter(
     (task) => task.status !== 'done' && task.status !== 'skipped',
@@ -135,6 +137,7 @@ function TimelineContent({
           </h2>
           <p className={styles.subtitle}>
             {taskCount(day.tasks.length)}
+            {!!day.external_events?.length && ' · Из календаря: ' + day.external_events.length}
             {day.tasks.length
               ? ` · ${timelineDuration(timeline.scheduledMinutes)} запланировано`
               : ''}
@@ -158,7 +161,16 @@ function TimelineContent({
             </span>
           </div>
         ) : null}
+        {!!day.external_events?.length && onImportCalendar && (
+          <Button variant="ghost" size="s" onClick={onImportCalendar}>
+            <LinkIcon size={16} />
+            Импортировать из календаря
+          </Button>
+        )}
       </header>
+      {timeline.separateEvents.map((event) => (
+        <ImportedEventCard key={event.id} event={event} timezone={day.timezone} date={day.date} />
+      ))}
       {calendar || !day.tasks.length ? null : completedCount > 0 ? (
         <button
           className={styles.completed}
@@ -218,7 +230,7 @@ function TimelineContent({
           aria-live="polite"
         >
           {drag?.active && drop
-            ? `${range(drop.start, drop.start + drag.task.duration_min * 60_000)}. ${drop.error ?? 'Отпустите или нажмите Enter, чтобы закрепить время.'}`
+            ? `${range(drop.start, drop.start + drag.task.duration_min * 60_000)}. ${drop.error ?? 'Отпустите или нажмите Enter, чтобы перенести задачу.'}`
             : announcement}
         </p>
       ) : null}
@@ -235,8 +247,16 @@ function TimelineContent({
         className={styles.scale}
         style={{ height: timeline.height + 24 }}
       >
-        {timeline.rows.length ? (
+        {timeline.rows.length || timeline.events.length ? (
           <div className={styles.rail} aria-hidden="true" style={{ height: timeline.height }}>
+            {timeline.events.map(({ id, top, height }) => (
+              <span
+                key={id}
+                className={styles.railSegment}
+                data-type="routine"
+                style={{ top, height }}
+              />
+            ))}
             {timeline.rows.map(({ slot, task, top, height }) => (
               <span
                 key={slot.id}
@@ -335,6 +355,15 @@ function TimelineContent({
             })
           : null}
         <ol className={styles.slots} aria-label="Интервалы расписания">
+          {timeline.events.map((event) => (
+            <ImportedEventCard
+              key={event.id}
+              event={event}
+              timezone={day.timezone}
+              date={day.date}
+              placement={{ top: event.top, height: event.height }}
+            />
+          ))}
           {timeline.rows.map(({ slot, task, start, end, duration, top, height }) => {
             const movable = task && canMove(task)
             const dragging = drag?.active && drag.slotId === slot.id

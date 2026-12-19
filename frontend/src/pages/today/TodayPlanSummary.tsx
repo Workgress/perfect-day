@@ -56,7 +56,10 @@ export function TodayPlanSummary({
     task && next ? taskPlacementExplanation(task, next, day.timezone, day.planning) : null
   const remaining = next ? Math.max(0, Math.ceil((Date.parse(next.start_at) - now) / 60_000)) : 0
   const minutePlural = new Intl.PluralRules('ru-RU').select(remaining)
-  const remainingLabel = `${remaining} ${minutePlural === 'one' ? 'минуту' : minutePlural === 'few' ? 'минуты' : 'минут'}`
+  const remainingLabel =
+    remaining >= 60
+      ? timelineDuration(remaining)
+      : `${remaining} ${minutePlural === 'one' ? 'минуту' : minutePlural === 'few' ? 'минуты' : 'минут'}`
   const deadline = task?.deadline ? new Date(task.deadline) : null
   const deadlineLabel = deadline
     ? localDate(deadline, day.timezone) === day.date

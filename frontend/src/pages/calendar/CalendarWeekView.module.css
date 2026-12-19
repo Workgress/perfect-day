@@ -86,7 +86,7 @@
 }
 .ticks {
   position: relative;
-  margin-top: 112px;
+  margin-top: calc(112px + var(--all-day-height));
 }
 .tick {
   position: absolute;
@@ -272,7 +272,8 @@
 .interval[data-type='rest'] {
   --interval-soft: var(--type-rest-soft);
 }
-.interval[data-status='done'] {
+.interval[data-status='done'],
+.interval[data-kind='event'] {
   box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 .interval > svg {
@@ -428,4 +429,29 @@ button.unplacedTask:hover {
   .scroll {
     width: 100%;
   }
+}
+.allDay {
+  height: var(--all-day-height);
+  overflow-y: auto;
+  padding: 0 4px;
+}
+.allDay .interval {
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  margin-bottom: 4px;
+}
+.allDay .title {
+  -webkit-line-clamp: 1;
+}
+.interval[data-kind='event'] {
+  cursor: pointer;
+}
+.interval[data-kind='event'] > img {
+  width: 14px;
+  height: 14px;
+}
+.row[data-size='tiny'] .interval[data-kind='event'] > img {
+  width: 12px;
+  height: 12px;
 }

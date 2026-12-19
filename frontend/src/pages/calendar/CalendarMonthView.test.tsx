@@ -19,6 +19,7 @@ function api(
     missing?: boolean
     reference?: boolean
     criticalDate?: string
+    withEvent?: boolean
   } = {},
 ) {
   const criticalDate = options.criticalDate ?? '2026-11-11'
@@ -58,6 +59,22 @@ function api(
         response.missing_days = response.days.length
         response.occupancy = null
       }
+      if (options.withEvent)
+        Object.assign(
+          response.days.find((day) => day.date === '2026-11-10')!,
+          {
+            external_events: [
+              {
+                id: 'one',
+                provider: 'yandex',
+                title: 'Выезд',
+                start_at: null,
+                end_at: null,
+                is_busy: true,
+              },
+            ],
+          },
+        )
       return Response.json(response)
     }
     if (url.pathname.endsWith('/tasks')) {
@@ -135,6 +152,15 @@ describe('compact calendar month', () => {
       request.mock.calls.filter(([url]) => new URL(String(url)).pathname.endsWith('/tasks')),
     ).toHaveLength(2)
   })
+  it('marks dates with an imported event and no tasks', async () => {
+    api({ withEvent: true })
+    renderMonth()
+    const date = await screen.findByRole('button', { name: /10 ноября.*Событий календаря — 1/ })
+    expect(date.querySelector('img[data-provider-logo="yandex"]')).toBeInTheDocument()
+    await screen.findByText('Есть задачи или события')
+    expect(date).not.toHaveAttribute('data-muted')
+  })
+
   it('leaves days without tasks muted, without adding empty-state boxes', async () => {
     api()
     renderMonth()

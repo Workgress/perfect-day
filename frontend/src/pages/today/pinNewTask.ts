@@ -3,7 +3,19 @@ import { getSchedule } from '@/shared/api/schedule'
 import { getTask, pinTask } from '@/shared/api/tasks'
 import type { Task } from '@/shared/model/task'
 
-/** Finish creation with a separate placement command; retries never create another task. */
+export async function readPlacementSchedule(day: string, timezone: string, signal: AbortSignal) {
+  try {
+    const saved = await getSchedule(day, signal)
+    signal.throwIfAborted()
+    if (saved.timezone !== timezone)
+      throw new Error('Часовой пояс расписания изменился. Обновите страницу.')
+    return saved
+  } catch (error) {
+    if (apiProblem(error)?.code === 'SCHEDULE_NOT_FOUND') return null
+    throw error
+  }
+}
+
 export async function pinNewTask(
   id: string,
   date: string,
@@ -11,18 +23,7 @@ export async function pinNewTask(
   timezone: string,
   signal: AbortSignal,
 ) {
-  const readSchedule = async (day: string) => {
-    try {
-      const saved = await getSchedule(day, signal)
-      signal.throwIfAborted()
-      if (saved.timezone !== timezone)
-        throw new Error('Часовой пояс расписания изменился. Обновите страницу.')
-      return saved
-    } catch (error) {
-      if (apiProblem(error)?.code === 'SCHEDULE_NOT_FOUND') return null
-      throw error
-    }
-  }
+  const readSchedule = (day: string) => readPlacementSchedule(day, timezone, signal)
   const matches = (task: Task) =>
     task.is_pinned &&
     task.planned_date === date &&

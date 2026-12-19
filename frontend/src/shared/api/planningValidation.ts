@@ -92,6 +92,27 @@ function slot(value: unknown): boolean {
   )
 }
 
+export function readExternalEvents(value: unknown): SavedSchedule['external_events'] {
+  if (value === undefined) return undefined
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (event) =>
+        record(event) &&
+        text(event.id) &&
+        member(event.provider, ['google', 'yandex']) &&
+        text(event.title) &&
+        typeof event.is_busy === 'boolean' &&
+        ((event.start_at === null && event.end_at === null) ||
+          (timestamp(event.start_at) &&
+            timestamp(event.end_at) &&
+            Date.parse(event.end_at) > Date.parse(event.start_at))),
+    )
+  )
+    return invalid()
+  return value
+}
+
 export function readSavedSchedule(value: unknown): SavedSchedule {
   if (
     !record(value) ||
@@ -150,6 +171,7 @@ export function readSavedSchedule(value: unknown): SavedSchedule {
   } catch {
     return invalid()
   }
+  readExternalEvents(value.external_events)
   return value as SavedSchedule
 }
 

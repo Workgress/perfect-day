@@ -1,5 +1,7 @@
 .timeline {
   --axis-width: 72px;
+  --rail-offset: 18px;
+  --rail-width: 6px;
   min-width: 0;
 }
 
@@ -156,8 +158,8 @@
 
 .rail {
   position: absolute;
-  left: calc(var(--axis-width) - 18px);
-  width: 6px;
+  left: calc(var(--axis-width) - var(--rail-offset));
+  width: var(--rail-width);
   border-radius: 3px;
   background: var(--border-subtle);
   overflow: hidden;
@@ -300,7 +302,8 @@
 button.card:hover {
   border-color: var(--slot-color);
 }
-.slot[data-selected='true'] .card {
+.slot[data-selected='true'] .card,
+.card[data-selected='true'] {
   outline: 2px solid var(--slot-color);
   outline-offset: 0;
 }
@@ -315,11 +318,12 @@ button.card:hover {
 }
 
 .slot[data-size='compact'] .card > svg {
-  top: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-top: 0;
   right: 13px;
   width: 12px;
   height: 12px;
-  margin-top: 0;
 }
 .slot[data-size='compact'] .dragHandle {
   height: 18px;
@@ -373,8 +377,24 @@ button.card:hover {
   font: 400 12px / 16px var(--font-mono);
 }
 
+.slot[data-size='regular'] .card {
+  align-items: center;
+  padding-block: 3px;
+}
+
+.slot[data-size='regular'] .cardContent {
+  gap: 2px;
+}
+
 .slot[data-size='regular'] .cardTitle {
   -webkit-line-clamp: 1;
+  line-height: 18px;
+}
+
+.slot[data-size='regular'] .card > svg {
+  top: 50%;
+  transform: translateY(-50%);
+  margin-top: 0;
 }
 
 .slot[data-size='compact'] .card {
@@ -449,13 +469,6 @@ button.card:hover {
   flex-shrink: 0;
 }
 
-.free > svg,
-.free > span {
-  position: relative;
-  z-index: 5;
-  background: var(--bg-base);
-}
-
 .free[data-size='tiny'] {
   padding: 0;
   overflow: hidden;
@@ -488,36 +501,39 @@ button.free:hover {
 
 .now {
   position: absolute;
-  inset-inline: 0;
+  left: 0;
+  width: calc(var(--axis-width) + 6px);
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: var(--space-8);
   transform: translateY(-50%);
   pointer-events: none;
 }
 
 .now > span:first-child {
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--now-line);
-  color: var(--bg-base);
+  padding: 2px 4px;
+  border: 1px solid color-mix(in srgb, var(--now-line) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--now-line) 12%, var(--bg-base));
+  color: var(--now-line);
   font: 500 12px / 16px var(--font-mono);
 }
 
 .now > span:last-child {
-  position: relative;
-  flex: 1;
+  position: absolute;
+  left: calc(var(--axis-width) - var(--rail-offset) + var(--rail-width) / 2);
+  right: 0;
   height: 2px;
+  border-radius: 2px;
   background: var(--now-line);
 }
 .now > span:last-child::before {
   content: '';
   position: absolute;
-  left: -5px;
-  top: -4px;
-  width: 10px;
-  height: 10px;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--now-line);
   box-shadow: 0 0 0 2px var(--bg-base);
@@ -602,6 +618,8 @@ button.free:hover {
 @media (max-width: 768px) {
   .timeline {
     --axis-width: 54px;
+    --rail-offset: 12px;
+    --rail-width: 4px;
   }
   .header {
     gap: var(--space-8);
@@ -618,9 +636,9 @@ button.free:hover {
   .completedList {
     margin-left: 0;
   }
-  .rail {
-    left: calc(var(--axis-width) - 12px);
-    width: 4px;
+  .now > span:first-child {
+    padding-inline: 2px;
+    font-size: 11px;
   }
   .tick {
     font-size: 11px;
@@ -640,4 +658,54 @@ button.free:hover {
   .empty > button {
     padding-inline: var(--space-12);
   }
+}
+.inlineEvent {
+  position: relative;
+  height: 64px;
+  margin-bottom: 8px;
+  --slot-color: var(--type-routine);
+  --slot-soft: var(--type-routine-soft);
+}
+.inlineEvent .cardTitle {
+  -webkit-line-clamp: 1;
+}
+.slot[data-kind='event'] {
+  z-index: 4;
+}
+.slot[data-kind='event'][data-size='compact'] .cardMeta {
+  display: block;
+}
+.slot[data-kind='event'][data-size='compact'] .cardTitle {
+  min-width: 0;
+}
+.scale:has(.slot[data-kind='event']) .now {
+  z-index: 3;
+}
+.slot[data-kind='event'] .card,
+.inlineEvent .card {
+  cursor: pointer;
+}
+.card[data-kind='event'] {
+  align-items: center;
+  padding-inline: 12px;
+  gap: var(--space-8);
+}
+.card[data-kind='event'] > .sourceLogo {
+  margin-left: auto;
+}
+.slot[data-kind='event'][data-size='compact'] .cardContent {
+  padding-right: 0;
+}
+.slot[data-kind='event'][data-short][data-size='compact'] .card {
+  inset-block: 1px;
+  padding-block: 0;
+}
+.slot[data-kind='event'][data-short] .cardTitle,
+.slot[data-kind='event'][data-short] .cardMeta {
+  font-size: 11px;
+  line-height: 12px;
+}
+.slot[data-kind='event'][data-short] .sourceLogo {
+  width: 12px;
+  height: 12px;
 }

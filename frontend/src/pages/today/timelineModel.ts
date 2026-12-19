@@ -61,11 +61,19 @@ export function buildTimeline(day: DailySchedule, showCompleted: boolean, now: D
     completed.push(slot)
   }
   const hiddenIds = new Set(showCompleted ? [] : completed.map((item) => item.slot.id))
+  const events = (day.external_events ?? []).map((event) => ({
+    ...event,
+    start: event.start_at ? Date.parse(event.start_at) : workStart,
+    end: event.end_at ? Date.parse(event.end_at) : workEnd,
+  }))
+  const timed = events.filter((event) => event.start_at)
+  const midnight = timed.length ? localInstant(day.date, '00:00', day.timezone) : workStart
   const visible = slots.filter((item) => !hiddenIds.has(item.slot.id))
   const collapsedStart = completed.at(-1)?.end ?? workStart
   const start = Math.min(
     showCompleted ? workStart : Math.max(workStart, collapsedStart),
     ...visible.map((item) => item.start),
+    ...timed.map((event) => Math.max(midnight, event.start)),
     isToday ? nowAt : Infinity,
   )
   const nextDate = new Date(Date.parse(`${day.date}T12:00:00Z`) + 86_400_000)
@@ -75,6 +83,7 @@ export function buildTimeline(day: DailySchedule, showCompleted: boolean, now: D
   const end = Math.max(
     Math.min(workEnd + 60 * MINUTE, dayEnd),
     ...visible.map((item) => item.end),
+    ...timed.map((event) => Math.min(dayEnd, event.end)),
     isToday ? Math.min(nowAt + MINUTE, dayEnd) : -Infinity,
   )
   const position = (at: number) => ((at - start) / MINUTE) * TIMELINE_PIXELS_PER_MINUTE
@@ -124,7 +133,10 @@ export function buildTimeline(day: DailySchedule, showCompleted: boolean, now: D
   })
   const gaps: { start: number; end: number }[] = []
   let cursor = Math.max(start, workStart)
-  for (const slot of visible) {
+  const occupied = [...visible, ...events.filter((event) => event.is_busy)].sort(
+    (a, b) => a.start - b.start,
+  )
+  for (const slot of occupied) {
     const boundary = Math.min(slot.start, workEnd)
     if (boundary - cursor >= 60 * MINUTE) gaps.push({ start: cursor, end: boundary })
     cursor = Math.max(cursor, slot.end)
@@ -144,6 +156,32 @@ export function buildTimeline(day: DailySchedule, showCompleted: boolean, now: D
     (sum, item) => sum + (item.task && item.task.status !== 'skipped' ? item.duration : 0),
     0,
   )
+  const eventRows = timed.map((event) => {
+    const top = position(Math.max(start, event.start))
+    const height = position(Math.min(end, event.end)) - top
+    return {
+      ...event,
+      top,
+      height,
+      overlaps: !event.is_busy,
+    }
+  })
+  const occupiedRows = [
+    ...eventRows,
+    ...visible.map((item) => ({
+      top: position(item.start),
+      height: position(item.end) - position(item.start),
+      overlaps: false,
+    })),
+  ].sort((a, b) => a.top - b.top)
+  let previous: (typeof occupiedRows)[number] | undefined
+  for (const row of occupiedRows) {
+    if (previous && previous.top + previous.height > row.top) {
+      previous.overlaps = true
+      row.overlaps = true
+    }
+    if (!previous || previous.top + previous.height < row.top + row.height) previous = row
+  }
   return {
     start,
     end,
@@ -152,6 +190,11 @@ export function buildTimeline(day: DailySchedule, showCompleted: boolean, now: D
     position,
     ticks,
     gaps,
+    events: eventRows.filter((event) => !event.overlaps),
+    separateEvents: [
+      ...events.filter((event) => !event.start_at),
+      ...eventRows.filter((event) => event.overlaps),
+    ],
     completed,
     unscheduled,
     scheduledMinutes,

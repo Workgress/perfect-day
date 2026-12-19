@@ -16,6 +16,21 @@ export type TaskTimeOption = {
   score: number
 }
 
+function weekdayNumber(date: string) {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() || 7
+}
+
+export function isWorkingDay(date: string, workDays?: number[]) {
+  return !workDays || workDays.includes(weekdayNumber(date))
+}
+
+export function dayOffMessage(date: string, workDays?: number[]) {
+  if (!isCalendarDate(date) || isWorkingDay(date, workDays)) return null
+  const weekday = weekdayNumber(date)
+  const label = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'][weekday - 1]
+  return `${date.split('-').reverse().join('.')} — выходной по вашему графику. Выберите другую дату или включите «${label}» в настройках «Режим дня» → «Рабочие дни».`
+}
+
 export function nextTaskDays(date: string, count = 7) {
   const first = Date.parse(`${date}T12:00:00Z`)
   if (!Number.isFinite(first) || !isCalendarDate(date)) return []
@@ -28,6 +43,7 @@ export function taskTimeOptions({
   days,
   rhythms,
   timezone,
+  workDays,
   workStart,
   workEnd,
   duration,
@@ -38,6 +54,7 @@ export function taskTimeOptions({
   days: { date: string; schedule: SavedSchedule | null }[]
   rhythms?: BiorhythmSeries
   timezone: string
+  workDays?: number[]
   workStart: string
   workEnd: string
   duration: number | ''
@@ -52,6 +69,7 @@ export function taskTimeOptions({
   const points = rhythms?.timezone === timezone ? rhythms.points : []
   const candidates: TaskTimeOption[] = []
   for (const { date, schedule } of days) {
+    if (!isWorkingDay(date, workDays)) continue
     if (schedule && schedule.timezone !== timezone) continue
     const open = resolveLocalDateTime(`${date}T${workStart}`, timezone)
     const close = resolveLocalDateTime(`${date}T${workEnd}`, timezone)

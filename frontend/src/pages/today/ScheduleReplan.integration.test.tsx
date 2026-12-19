@@ -217,6 +217,15 @@ describe('manual schedule replanning', () => {
     expect(client.getQueryData(taskKeys.detail(generation, pending.id))).toMatchObject({
       status: 'scheduled',
     })
+    const review = await screen.findByRole('dialog', { name: 'Результат перепланирования' })
+    expect(review).toHaveTextContent('Размещено: 1')
+    expect(review).toHaveTextContent(pending.title)
+    expect(review).toHaveTextContent('Было')
+    expect(review).toHaveTextContent('Стало')
+    await userEvent.click(screen.getByRole('button', { name: 'К плану' }))
+    expect(review).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Посмотреть изменения' }))
+    expect(await screen.findByRole('dialog', { name: 'Результат перепланирования' })).toBeVisible()
     expect(writes()).toHaveLength(1)
     client.clear()
   })

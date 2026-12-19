@@ -19,6 +19,11 @@ function setup(withEmail = true) {
   const writes: Record<string, unknown>[] = []
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(String(input)).pathname
+    if (path.endsWith('/calendar-integrations'))
+      return Response.json([
+        { provider: 'google', status: 'not_configured' },
+        { provider: 'yandex', status: 'disconnected' },
+      ])
     if (path.endsWith('/auth/methods'))
       return Response.json({
         email: document.email,

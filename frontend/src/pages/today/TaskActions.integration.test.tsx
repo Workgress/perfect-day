@@ -103,8 +103,8 @@ function setup(
       task.pinned_start = null
     }
     if (command === 'move' || (command === 'pin' && init.method === 'POST')) {
-      task.is_pinned = true
-      task.pinned_start = body.start_at
+      task.is_pinned = command === 'pin' || task.is_pinned
+      task.pinned_start = task.is_pinned ? body.start_at : null
       task.planned_date = body.planned_date
       state.start = body.start_at
     }
@@ -330,24 +330,29 @@ describe('task actions through the saved task panel', () => {
     client.clear()
   })
 
-  it('moves across days with versions for both days and converts the profile clock to UTC', async () => {
-    const { client, writes } = setup()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Перенести' })).toBeEnabled())
-    await userEvent.click(screen.getByRole('button', { name: 'Перенести' }))
-    fireEvent.change(screen.getByLabelText('Начало задачи'), {
-      target: { value: '2026-11-12T11:15' },
-    })
-    await savePlacement()
-    await screen.findByText('План дня')
-    expect(JSON.parse(String(writes()[0][1]?.body))).toEqual({
-      planned_date: '2026-11-12',
-      start_at: '2026-11-12T06:15:00.000Z',
-      version: 3,
-      schedule_versions: { '2026-11-11': 6, '2026-11-12': 4 },
-    })
-    expect(screen.queryByRole('form')).not.toBeInTheDocument()
-    client.clear()
-  })
+  it.each([false, true])(
+    'moves across days with both versions and preserves pinning (%s)',
+    async (pinned) => {
+      const { client, writes, state } = setup({ pinned })
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Перенести' })).toBeEnabled())
+      await userEvent.click(screen.getByRole('button', { name: 'Перенести' }))
+      fireEvent.change(screen.getByLabelText('Начало задачи'), {
+        target: { value: '2026-11-12T11:15' },
+      })
+      await savePlacement()
+      await screen.findByText('План дня')
+      expect(state.task.is_pinned).toBe(pinned)
+      expect(writes()).toHaveLength(1)
+      expect(JSON.parse(String(writes()[0][1]?.body))).toEqual({
+        planned_date: '2026-11-12',
+        start_at: '2026-11-12T06:15:00.000Z',
+        version: 3,
+        schedule_versions: { '2026-11-11': 6, '2026-11-12': 4 },
+      })
+      expect(screen.queryByRole('form')).not.toBeInTheDocument()
+      client.clear()
+    },
+  )
 
   it('can pin an unplaced task when absence of a saved plan was confirmed by 404', async () => {
     const { client, writes } = setup({ absent: true, unplaced: true })

@@ -5,6 +5,7 @@ import { TASK_TYPES, type Task } from '@/shared/model/task'
 import { CheckIcon } from '@/shared/ui/icon/icons'
 import { Button } from '@/shared/ui/button/Button'
 import { timelineClock } from '@/pages/today/timelineModel'
+import { ImportedEventCard } from '@/pages/today/ImportedEventCard'
 import { CalendarTaskButton } from './CalendarTaskButton'
 import { calendarDateLabel } from './calendarNavigation'
 import styles from './CalendarDayAgenda.module.css'
@@ -33,11 +34,15 @@ export function CalendarDayAgenda({
   onToday?: () => void
 }) {
   const byId = new Map(tasks.map((task) => [task.id, task]))
-  const slots = [...data.schedule.slots].sort(
-    (a, b) => Date.parse(a.start_at) - Date.parse(b.start_at),
-  )
+  const slots = [...data.schedule.slots, ...(data.external_events ?? [])].sort((a, b) => {
+    if (!a.start_at) return b.start_at ? -1 : 0
+    if (!b.start_at) return 1
+    return Date.parse(a.start_at) - Date.parse(b.start_at)
+  })
   const today = localDate(now, data.timezone) === data.date
-  const nowIndex = slots.findIndex((slot) => Date.parse(slot.start_at) > now.getTime())
+  const nowIndex = slots.findIndex(
+    (slot) => slot.start_at && Date.parse(slot.start_at) > now.getTime(),
+  )
   const showNow = today && slots.length > 0
   const timeMarker = (
     <li className={styles.now} aria-label={`Сейчас ${timelineClock(now.getTime(), data.timezone)}`}>
@@ -74,6 +79,20 @@ export function CalendarDayAgenda({
       {slots.length ? (
         <ol className={styles.events}>
           {slots.map((slot, index) => {
+            if ('provider' in slot)
+              return (
+                <Fragment key={slot.id}>
+                  {showNow && nowIndex === index ? timeMarker : null}
+                  <li className={styles.row}>
+                    <span className={styles.clock}>
+                      {slot.start_at
+                        ? timelineClock(Date.parse(slot.start_at), data.timezone)
+                        : 'День'}
+                    </span>
+                    <ImportedEventCard event={slot} date={data.date} timezone={data.timezone} />
+                  </li>
+                </Fragment>
+              )
             const task = slot.task_id ? byId.get(slot.task_id) : undefined
             const title =
               task?.title ?? (slot.kind !== 'task' ? SYSTEM_TITLES[slot.kind] : 'Задача')

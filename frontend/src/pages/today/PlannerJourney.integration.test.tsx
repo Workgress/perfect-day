@@ -186,6 +186,7 @@ describe('planner journey across creation, dashboard and task routes', () => {
       await userEvent.click(replan)
       await userEvent.click(screen.getByRole('button', { name: 'Пересчитать план' }))
       await screen.findByText('План и нагрузка обновлены.')
+      await userEvent.click(await screen.findByRole('button', { name: 'К плану' }))
       await act(async () => router.navigate(`/today/tasks/${taskId}`))
       const refreshed = await screen.findByRole('dialog', { name: title })
       await waitFor(() =>
@@ -248,8 +249,7 @@ describe('planner journey across creation, dashboard and task routes', () => {
     expect(
       await screen.findByRole('region', { name: 'Почему задача без времени' }),
     ).toHaveTextContent('Дата задачи сохранена')
-    expect(writes()).toHaveLength(2)
-    expect(JSON.parse(String(writes()[1][1]?.body))).toMatchObject({ allow_date_change: true })
+    expect(writes()).toHaveLength(1)
     client.clear()
   })
 

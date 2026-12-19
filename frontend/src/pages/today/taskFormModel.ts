@@ -16,9 +16,11 @@ type TaskFormSource = TaskFields & Pick<Task, 'is_pinned' | 'pinned_start'>
 
 export type TaskFormContext = {
   timezone: string
+  workDays?: number[]
   workStart: string
   workEnd: string
   now?: Date
+  manualPlacement?: boolean
   originalTask?: TaskFormSource
 }
 
@@ -139,12 +141,15 @@ export function prepareTaskForm(values: TaskFormValues, context: TaskFormContext
       errors.preferredStart = `Выберите время внутри рабочего дня: ${context.workStart}–${context.workEnd}.`
   }
 
-  const pinned = values.isPinned ? readDateTime('pinnedStartLocal') : null
-  if (pinned !== null && !errors.pinnedStartLocal && !errors.durationMin) {
+  const start =
+    values.isPinned || (context.manualPlacement && values.pinnedStartLocal)
+      ? readDateTime('pinnedStartLocal')
+      : null
+  if (start !== null && !errors.pinnedStartLocal && !errors.durationMin) {
     const startClock = values.pinnedStartLocal.slice(11)
-    const endLocal = localDateTime(new Date(pinned + Number(duration) * 60_000), context.timezone)
+    const endLocal = localDateTime(new Date(start + Number(duration) * 60_000), context.timezone)
     if (values.pinnedStartLocal.slice(0, 10) !== values.plannedDate)
-      errors.pinnedStartLocal = 'Дата закрепления должна совпадать с днём задачи.'
+      errors.pinnedStartLocal = 'Дата начала должна совпадать с днём задачи.'
     else if (
       !unchangedPin &&
       (startClock < context.workStart ||
@@ -152,7 +157,7 @@ export function prepareTaskForm(values: TaskFormValues, context: TaskFormContext
         timeMinutes(endLocal.slice(11)) > timeMinutes(context.workEnd))
     )
       errors.pinnedStartLocal = `Задача должна помещаться в рабочий день: ${context.workStart}–${context.workEnd}.`
-    else if (deadline !== null && pinned + Number(duration) * 60_000 > deadline)
+    else if (deadline !== null && start + Number(duration) * 60_000 > deadline)
       errors.pinnedStartLocal = 'Задача должна закончиться не позже дедлайна.'
   }
 
@@ -167,8 +172,9 @@ export function prepareTaskForm(values: TaskFormValues, context: TaskFormContext
       planned_date: values.plannedDate,
       preferred_start: values.preferredStart ? `${values.preferredStart}:00` : null,
       deadline: deadline === null ? null : new Date(deadline).toISOString(),
-      ...(values.isPinned && pinned !== null
-        ? { is_pinned: true, pinned_start: new Date(pinned).toISOString() }
+      ...(start !== null && !values.isPinned ? { start_at: new Date(start).toISOString() } : {}),
+      ...(values.isPinned && start !== null
+        ? { is_pinned: true, pinned_start: new Date(start).toISOString() }
         : { is_pinned: false, pinned_start: null }),
     }
   }

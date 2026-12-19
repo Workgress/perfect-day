@@ -59,6 +59,14 @@
   justify-content: center;
   flex-shrink: 0;
 }
+.dayMarkers {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+}
 .marker > img {
   flex: none;
   max-width: none;

@@ -18,6 +18,7 @@ const dayColumn = (date: string) =>
 function api(
   options: {
     periodError?: boolean
+    withEvent?: boolean
     dayError?: string
     missingReference?: boolean
     bioError?: boolean
@@ -64,9 +65,51 @@ function api(
           { error: { code: 'INTERNAL_ERROR', message: 'Сервис недоступен' } },
           { status: 500 },
         )
-      return Response.json(
-        calendarWeekFixture(url.searchParams.get('from')!, url.searchParams.get('to')!).response,
-      )
+      const { response } = calendarWeekFixture(from, to)
+      if (options.withEvent) {
+        Object.assign(response.days[1], {
+          external_events: [
+            {
+              id: 'one',
+              provider: 'google',
+              title: 'Выезд',
+              start_at: null,
+              end_at: null,
+              is_busy: true,
+            },
+            {
+              id: 'two',
+              provider: 'yandex',
+              title: 'Звонок',
+              start_at: '2026-11-10T12:45:00Z',
+              end_at: '2026-11-10T13:00:00Z',
+              is_busy: true,
+            },
+            {
+              id: 'three',
+              provider: 'google',
+              title: 'Поздняя встреча',
+              start_at: '2026-11-10T15:00:00Z',
+              end_at: '2026-11-10T16:30:00Z',
+              is_busy: true,
+            },
+          ],
+        })
+        const first = response.days[2].schedule!.slots[0]
+        Object.assign(response.days[2], {
+          external_events: [
+            {
+              id: 'four',
+              provider: 'google',
+              title: 'Совещание',
+              start_at: first.start_at,
+              end_at: first.end_at,
+              is_busy: true,
+            },
+          ],
+        })
+      }
+      return Response.json(response)
     }
     if (url.pathname.endsWith('/tasks')) {
       const date = url.searchParams.get('date')!
@@ -138,6 +181,40 @@ describe('calendar week view', () => {
       true,
     )
   })
+  it('places imported events on the weekly time axis even without a saved plan', async () => {
+    api({ withEvent: true })
+    renderWeek()
+    const call = await screen.findByRole('button', { name: /Звонок.*17:45–18:00/ })
+    const day = within(dayColumn('2026-11-10'))
+    expect(day.getByRole('button', { name: /Открыть день/ })).not.toHaveTextContent('+')
+    expect(day.queryByText('План не сохранён')).toBeNull()
+    expect(day.getByRole('button', { name: /Выезд.*Весь день/ })).toBeVisible()
+    expect(
+      day
+        .getByRole('button', { name: /Выезд.*Весь день/ })
+        .querySelector('img[data-provider-logo="google"]'),
+    ).toBeInTheDocument()
+    expect(call.querySelector('img[data-provider-logo="yandex"]')).toBeInTheDocument()
+    expect(call.closest('li')).toHaveStyle({ top: '704px', height: '14px' })
+    const evening = day.getByRole('button', { name: /Поздняя встреча.*20:00–21:30/ })
+    expect(evening.closest('li')).toHaveStyle({ top: '866px', height: '104px' })
+    expect(screen.getByText('22:00')).toBeInTheDocument()
+    await userEvent.click(call)
+    expect(screen.getByRole('dialog', { name: 'Звонок' })).toHaveTextContent('Яндекс Календарь')
+    await userEvent.keyboard('{Escape}')
+    expect(call).toHaveFocus()
+  })
+
+  it('keeps an imported event beside a simultaneous planned task', async () => {
+    api({ withEvent: true })
+    renderWeek()
+    const meeting = await screen.findByRole('button', { name: /^Совещание/ })
+    const task = within(dayColumn('2026-11-11')).getByRole('article', { name: /^Разобрать почту/ })
+    expect(meeting.closest('li')!.style.top).toBe(task.closest('li')!.style.top)
+    expect(meeting.closest('li')!.style.left).toContain('50%')
+    expect(task.closest('li')!.style.right).toContain('50%')
+  })
+
   it('distinguishes a missing plan from an empty saved day', async () => {
     api()
     renderWeek()

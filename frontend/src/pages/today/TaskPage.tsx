@@ -281,6 +281,11 @@ function TaskContent({
               key={placement}
               date={task.planned_date}
               start={task.pinned_start ?? first?.start_at}
+              hint={
+                placement === 'pin'
+                  ? `Часовой пояс: ${timezone}. Выбранное время будет закреплено.`
+                  : undefined
+              }
               timezone={timezone}
               busy={busy}
               disabled={actions.blocked || query.isError || !actions.placementReady}
